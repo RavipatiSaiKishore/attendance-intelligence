@@ -1,0 +1,170 @@
+{
+  "additionalProperties": false,
+  "description": "One normalized attendance row, with the source location and the scope that owns it.",
+  "properties": {
+    "attendance_date": {
+      "title": "Attendance Date",
+      "type": "string"
+    },
+    "employee_id": {
+      "title": "Employee Id",
+      "type": "string"
+    },
+    "employee_name": {
+      "title": "Employee Name",
+      "type": "string"
+    },
+    "department": {
+      "title": "Department",
+      "type": "string"
+    },
+    "entity_id": {
+      "title": "Entity Id",
+      "type": "string"
+    },
+    "status": {
+      "anyOf": [
+        {
+          "enum": [
+            "present",
+            "absent",
+            "leave",
+            "holiday",
+            "work_from_home"
+          ],
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Status"
+    },
+    "check_in": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Check In"
+    },
+    "check_out": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Check Out"
+    },
+    "total_hours": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Total Hours"
+    },
+    "source_file": {
+      "title": "Source File",
+      "type": "string"
+    },
+    "source_page_or_row": {
+      "title": "Source Page Or Row",
+      "type": "string"
+    },
+    "extraction_confidence": {
+      "title": "Extraction Confidence",
+      "type": "number"
+    },
+    "review_status": {
+      "enum": [
+        "accepted",
+        "needs_review"
+      ],
+      "title": "Review Status",
+      "type": "string"
+    },
+    "product_id": {
+      "title": "Product Id",
+      "type": "string"
+    },
+    "tenant_id": {
+      "title": "Tenant Id",
+      "type": "string"
+    },
+    "module": {
+      "title": "Module",
+      "type": "string"
+    },
+    "classification": {
+      "title": "Classification",
+      "type": "string"
+    },
+    "sensitive_email": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Sensitive Email"
+    },
+    "raw_status": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Raw Status"
+    },
+    "note": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Note"
+    }
+  },
+  "required": [
+    "attendance_date",
+    "employee_id",
+    "employee_name",
+    "department",
+    "entity_id",
+    "check_in",
+    "check_out",
+    "total_hours",
+    "source_file",
+    "source_page_or_row",
+    "extraction_confidence",
+    "review_status",
+    "product_id",
+    "tenant_id",
+    "module",
+    "classification"
+  ],
+  "title": "AttendanceRecord",
+  "type": "object"
+}

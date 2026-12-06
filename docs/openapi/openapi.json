@@ -1,0 +1,2025 @@
+{
+  "components": {
+    "schemas": {
+      "Body_ingest_ingest_post": {
+        "properties": {
+          "file": {
+            "contentMediaType": "application/octet-stream",
+            "format": "binary",
+            "title": "File",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file"
+        ],
+        "title": "Body_ingest_ingest_post",
+        "type": "object"
+      },
+      "Citation": {
+        "properties": {
+          "attendance_date": {
+            "title": "Attendance Date",
+            "type": "string"
+          },
+          "employee_id": {
+            "title": "Employee Id",
+            "type": "string"
+          },
+          "source_file": {
+            "title": "Source File",
+            "type": "string"
+          },
+          "source_page_or_row": {
+            "title": "Source Page Or Row",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source_file",
+          "source_page_or_row",
+          "employee_id",
+          "attendance_date"
+        ],
+        "title": "Citation",
+        "type": "object"
+      },
+      "ExportFilters": {
+        "additionalProperties": false,
+        "description": "Optional narrowing. These fields do not grant a tenant or an entity.",
+        "properties": {
+          "date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Date"
+          },
+          "entity_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entity Id"
+          }
+        },
+        "title": "ExportFilters",
+        "type": "object"
+      },
+      "ExportRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "classification": {
+            "minLength": 1,
+            "title": "Classification",
+            "type": "string"
+          },
+          "entity_id": {
+            "minLength": 1,
+            "title": "Entity Id",
+            "type": "string"
+          },
+          "filters": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ExportFilters"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "format": {
+            "enum": [
+              "json",
+              "xlsx",
+              "pdf"
+            ],
+            "title": "Format",
+            "type": "string"
+          },
+          "module": {
+            "minLength": 1,
+            "title": "Module",
+            "type": "string"
+          },
+          "product_id": {
+            "minLength": 1,
+            "title": "Product Id",
+            "type": "string"
+          },
+          "role": {
+            "minLength": 1,
+            "title": "Role",
+            "type": "string"
+          },
+          "tenant_id": {
+            "minLength": 1,
+            "title": "Tenant Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "format",
+          "product_id",
+          "tenant_id",
+          "entity_id",
+          "module",
+          "role",
+          "classification"
+        ],
+        "title": "ExportRequest",
+        "type": "object"
+      },
+      "FeedbackActivation": {
+        "properties": {
+          "activation_event_id": {
+            "title": "Activation Event Id",
+            "type": "string"
+          },
+          "effective_entities": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Effective Entities",
+            "type": "array"
+          },
+          "example_id": {
+            "title": "Example Id",
+            "type": "string"
+          },
+          "query_request_id": {
+            "title": "Query Request Id",
+            "type": "string"
+          },
+          "request_id": {
+            "title": "Request Id",
+            "type": "string"
+          },
+          "scope": {
+            "$ref": "#/components/schemas/RequestContext"
+          },
+          "status": {
+            "enum": [
+              "active",
+              "superseded",
+              "deactivated"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "validation_status": {
+            "const": "validated",
+            "default": "validated",
+            "title": "Validation Status",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "request_id",
+          "query_request_id",
+          "example_id",
+          "version",
+          "scope",
+          "effective_entities",
+          "status",
+          "activation_event_id"
+        ],
+        "title": "FeedbackActivation",
+        "type": "object"
+      },
+      "FeedbackCitation": {
+        "additionalProperties": false,
+        "properties": {
+          "attendance_date": {
+            "maxLength": 10,
+            "title": "Attendance Date",
+            "type": "string"
+          },
+          "employee_id": {
+            "maxLength": 160,
+            "title": "Employee Id",
+            "type": "string"
+          },
+          "source_file": {
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Source File",
+            "type": "string"
+          },
+          "source_page_or_row": {
+            "maxLength": 160,
+            "minLength": 1,
+            "title": "Source Page Or Row",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source_file",
+          "source_page_or_row",
+          "employee_id",
+          "attendance_date"
+        ],
+        "title": "FeedbackCitation",
+        "type": "object"
+      },
+      "FeedbackDeactivation": {
+        "additionalProperties": false,
+        "properties": {
+          "classification": {
+            "minLength": 1,
+            "title": "Classification",
+            "type": "string"
+          },
+          "entity_id": {
+            "minLength": 1,
+            "title": "Entity Id",
+            "type": "string"
+          },
+          "expected_version": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 2147483647.0,
+            "title": "Expected Version",
+            "type": "integer"
+          },
+          "module": {
+            "minLength": 1,
+            "title": "Module",
+            "type": "string"
+          },
+          "product_id": {
+            "minLength": 1,
+            "title": "Product Id",
+            "type": "string"
+          },
+          "role": {
+            "minLength": 1,
+            "title": "Role",
+            "type": "string"
+          },
+          "tenant_id": {
+            "minLength": 1,
+            "title": "Tenant Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "product_id",
+          "tenant_id",
+          "entity_id",
+          "module",
+          "role",
+          "classification",
+          "expected_version"
+        ],
+        "title": "FeedbackDeactivation",
+        "type": "object"
+      },
+      "FeedbackExampleStatus": {
+        "properties": {
+          "example_id": {
+            "title": "Example Id",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "active",
+              "deactivated"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "example_id",
+          "version",
+          "status"
+        ],
+        "title": "FeedbackExampleStatus",
+        "type": "object"
+      },
+      "FeedbackLifecycle": {
+        "properties": {
+          "active_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Version"
+          },
+          "decision": {
+            "enum": [
+              "deactivated",
+              "rolled_back"
+            ],
+            "title": "Decision",
+            "type": "string"
+          },
+          "effective_entities": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Effective Entities",
+            "type": "array"
+          },
+          "example_id": {
+            "title": "Example Id",
+            "type": "string"
+          },
+          "governance_event_id": {
+            "title": "Governance Event Id",
+            "type": "string"
+          },
+          "previous_active_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Previous Active Version"
+          },
+          "query_request_id": {
+            "title": "Query Request Id",
+            "type": "string"
+          },
+          "request_id": {
+            "title": "Request Id",
+            "type": "string"
+          },
+          "scope": {
+            "$ref": "#/components/schemas/RequestContext"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "request_id",
+          "query_request_id",
+          "example_id",
+          "version",
+          "scope",
+          "effective_entities",
+          "governance_event_id",
+          "decision",
+          "previous_active_version",
+          "active_version"
+        ],
+        "title": "FeedbackLifecycle",
+        "type": "object"
+      },
+      "FeedbackRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "classification": {
+            "minLength": 1,
+            "title": "Classification",
+            "type": "string"
+          },
+          "entity_id": {
+            "minLength": 1,
+            "title": "Entity Id",
+            "type": "string"
+          },
+          "expected_version": {
+            "default": 0,
+            "exclusiveMaximum": 2147483647.0,
+            "minimum": 0.0,
+            "title": "Expected Version",
+            "type": "integer"
+          },
+          "feedback": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "title": "Feedback",
+            "type": "string"
+          },
+          "ideal_final_output": {
+            "$ref": "#/components/schemas/IdealOutput"
+          },
+          "module": {
+            "minLength": 1,
+            "title": "Module",
+            "type": "string"
+          },
+          "original_question": {
+            "anyOf": [
+              {
+                "maxLength": 4096,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Original Question"
+          },
+          "original_response": {
+            "$ref": "#/components/schemas/OriginalResponse"
+          },
+          "product_id": {
+            "minLength": 1,
+            "title": "Product Id",
+            "type": "string"
+          },
+          "query_request_id": {
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+            "title": "Query Request Id",
+            "type": "string"
+          },
+          "role": {
+            "minLength": 1,
+            "title": "Role",
+            "type": "string"
+          },
+          "tenant_id": {
+            "minLength": 1,
+            "title": "Tenant Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "product_id",
+          "tenant_id",
+          "entity_id",
+          "module",
+          "role",
+          "classification",
+          "query_request_id",
+          "original_response",
+          "feedback",
+          "ideal_final_output"
+        ],
+        "title": "FeedbackRequest",
+        "type": "object"
+      },
+      "FeedbackRollback": {
+        "additionalProperties": false,
+        "properties": {
+          "classification": {
+            "minLength": 1,
+            "title": "Classification",
+            "type": "string"
+          },
+          "entity_id": {
+            "minLength": 1,
+            "title": "Entity Id",
+            "type": "string"
+          },
+          "expected_version": {
+            "maximum": 2147483647.0,
+            "minimum": 0.0,
+            "title": "Expected Version",
+            "type": "integer"
+          },
+          "module": {
+            "minLength": 1,
+            "title": "Module",
+            "type": "string"
+          },
+          "product_id": {
+            "minLength": 1,
+            "title": "Product Id",
+            "type": "string"
+          },
+          "role": {
+            "minLength": 1,
+            "title": "Role",
+            "type": "string"
+          },
+          "target_version": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 2147483647.0,
+            "title": "Target Version",
+            "type": "integer"
+          },
+          "tenant_id": {
+            "minLength": 1,
+            "title": "Tenant Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "product_id",
+          "tenant_id",
+          "entity_id",
+          "module",
+          "role",
+          "classification",
+          "expected_version",
+          "target_version"
+        ],
+        "title": "FeedbackRollback",
+        "type": "object"
+      },
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "title": "Detail",
+            "type": "array"
+          }
+        },
+        "title": "HTTPValidationError",
+        "type": "object"
+      },
+      "IdealClaim": {
+        "additionalProperties": false,
+        "properties": {
+          "attendance_date": {
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+            "title": "Attendance Date",
+            "type": "string"
+          },
+          "check_in": {
+            "anyOf": [
+              {
+                "pattern": "^(?:[01][0-9]|2[0-3]):[0-5][0-9](?::[0-5][0-9])?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Check In"
+          },
+          "check_out": {
+            "anyOf": [
+              {
+                "pattern": "^(?:[01][0-9]|2[0-3]):[0-5][0-9](?::[0-5][0-9])?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Check Out"
+          },
+          "citation_indexes": {
+            "items": {
+              "exclusiveMaximum": 512.0,
+              "minimum": 0.0,
+              "type": "integer"
+            },
+            "maxItems": 16,
+            "minItems": 1,
+            "title": "Citation Indexes",
+            "type": "array"
+          },
+          "department": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Department"
+          },
+          "employee_id": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Employee Id",
+            "type": "string"
+          },
+          "employee_name": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Employee Name"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "present",
+                  "absent",
+                  "leave",
+                  "holiday",
+                  "work_from_home"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "total_hours": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Hours"
+          }
+        },
+        "required": [
+          "citation_indexes",
+          "employee_id",
+          "attendance_date"
+        ],
+        "title": "IdealClaim",
+        "type": "object"
+      },
+      "IdealOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "attended": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attended"
+          },
+          "claims": {
+            "items": {
+              "$ref": "#/components/schemas/IdealClaim"
+            },
+            "maxItems": 512,
+            "minItems": 1,
+            "title": "Claims",
+            "type": "array"
+          },
+          "expected_days": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Days"
+          },
+          "layout": {
+            "const": "evidence_first",
+            "title": "Layout",
+            "type": "string"
+          }
+        },
+        "required": [
+          "layout",
+          "claims"
+        ],
+        "title": "IdealOutput",
+        "type": "object"
+      },
+      "IngestResponse": {
+        "properties": {
+          "checksum": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Checksum"
+          },
+          "failures": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Failures",
+            "type": "array"
+          },
+          "job_id": {
+            "title": "Job Id",
+            "type": "string"
+          },
+          "record_count": {
+            "title": "Record Count",
+            "type": "integer"
+          },
+          "request_id": {
+            "title": "Request Id",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "validation_result": {
+            "title": "Validation Result",
+            "type": "string"
+          }
+        },
+        "required": [
+          "job_id",
+          "request_id",
+          "validation_result",
+          "checksum",
+          "status",
+          "record_count",
+          "failures"
+        ],
+        "title": "IngestResponse",
+        "type": "object"
+      },
+      "JobStatusResponse": {
+        "properties": {
+          "checksum": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Checksum"
+          },
+          "completion_state": {
+            "title": "Completion State",
+            "type": "string"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "job_id": {
+            "title": "Job Id",
+            "type": "string"
+          },
+          "normalized_record_count": {
+            "title": "Normalized Record Count",
+            "type": "integer"
+          },
+          "request_id": {
+            "title": "Request Id",
+            "type": "string"
+          },
+          "stage": {
+            "title": "Stage",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "job_id",
+          "request_id",
+          "stage",
+          "error",
+          "checksum",
+          "normalized_record_count",
+          "completion_state",
+          "status"
+        ],
+        "title": "JobStatusResponse",
+        "type": "object"
+      },
+      "OriginalResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "answer": {
+            "maxLength": 131072,
+            "minLength": 1,
+            "title": "Answer",
+            "type": "string"
+          },
+          "attended": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attended"
+          },
+          "citations": {
+            "items": {
+              "$ref": "#/components/schemas/FeedbackCitation"
+            },
+            "maxItems": 512,
+            "title": "Citations",
+            "type": "array"
+          },
+          "confidence": {
+            "title": "Confidence",
+            "type": "number"
+          },
+          "departments": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 512,
+            "title": "Departments",
+            "type": "array"
+          },
+          "entity_id": {
+            "title": "Entity Id",
+            "type": "string"
+          },
+          "expected_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Days"
+          },
+          "outcome": {
+            "enum": [
+              "answered",
+              "unavailable"
+            ],
+            "title": "Outcome",
+            "type": "string"
+          },
+          "present_employee_ids": {
+            "items": {
+              "maxLength": 120,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 512,
+            "title": "Present Employee Ids",
+            "type": "array"
+          },
+          "request_id": {
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+            "title": "Request Id",
+            "type": "string"
+          },
+          "retrieval_mode": {
+            "enum": [
+              "structured",
+              "document",
+              "hybrid"
+            ],
+            "title": "Retrieval Mode",
+            "type": "string"
+          },
+          "role": {
+            "title": "Role",
+            "type": "string"
+          },
+          "tenant_id": {
+            "title": "Tenant Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "request_id",
+          "answer",
+          "citations",
+          "confidence",
+          "retrieval_mode",
+          "outcome",
+          "tenant_id",
+          "entity_id",
+          "role",
+          "present_employee_ids",
+          "departments",
+          "attended",
+          "expected_days"
+        ],
+        "title": "OriginalResponse",
+        "type": "object"
+      },
+      "QueryDependencyError": {
+        "properties": {
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          },
+          "request_id": {
+            "title": "Request Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "detail",
+          "request_id"
+        ],
+        "title": "QueryDependencyError",
+        "type": "object"
+      },
+      "QueryFilters": {
+        "additionalProperties": false,
+        "description": "Optional narrowing. These fields do not grant a tenant or an entity.",
+        "properties": {
+          "date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Date"
+          },
+          "entity_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entity Id"
+          }
+        },
+        "title": "QueryFilters",
+        "type": "object"
+      },
+      "QueryRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "classification": {
+            "minLength": 1,
+            "title": "Classification",
+            "type": "string"
+          },
+          "entity_id": {
+            "minLength": 1,
+            "title": "Entity Id",
+            "type": "string"
+          },
+          "filters": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/QueryFilters"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "module": {
+            "minLength": 1,
+            "title": "Module",
+            "type": "string"
+          },
+          "product_id": {
+            "minLength": 1,
+            "title": "Product Id",
+            "type": "string"
+          },
+          "question": {
+            "title": "Question",
+            "type": "string"
+          },
+          "role": {
+            "minLength": 1,
+            "title": "Role",
+            "type": "string"
+          },
+          "tenant_id": {
+            "minLength": 1,
+            "title": "Tenant Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "question",
+          "product_id",
+          "tenant_id",
+          "entity_id",
+          "module",
+          "role",
+          "classification"
+        ],
+        "title": "QueryRequest",
+        "type": "object"
+      },
+      "QueryResponse": {
+        "properties": {
+          "answer": {
+            "title": "Answer",
+            "type": "string"
+          },
+          "attended": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attended"
+          },
+          "citations": {
+            "items": {
+              "$ref": "#/components/schemas/Citation"
+            },
+            "title": "Citations",
+            "type": "array"
+          },
+          "confidence": {
+            "title": "Confidence",
+            "type": "number"
+          },
+          "departments": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Departments",
+            "type": "array"
+          },
+          "entity_id": {
+            "title": "Entity Id",
+            "type": "string"
+          },
+          "expected_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Days"
+          },
+          "outcome": {
+            "enum": [
+              "answered",
+              "unavailable"
+            ],
+            "title": "Outcome",
+            "type": "string"
+          },
+          "present_employee_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Present Employee Ids",
+            "type": "array"
+          },
+          "request_id": {
+            "title": "Request Id",
+            "type": "string"
+          },
+          "retrieval_mode": {
+            "enum": [
+              "structured",
+              "document",
+              "hybrid"
+            ],
+            "title": "Retrieval Mode",
+            "type": "string"
+          },
+          "role": {
+            "title": "Role",
+            "type": "string"
+          },
+          "tenant_id": {
+            "title": "Tenant Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "request_id",
+          "answer",
+          "citations",
+          "confidence",
+          "retrieval_mode",
+          "outcome",
+          "tenant_id",
+          "entity_id",
+          "role",
+          "present_employee_ids",
+          "departments"
+        ],
+        "title": "QueryResponse",
+        "type": "object"
+      },
+      "RequestContext": {
+        "additionalProperties": false,
+        "description": "Who is calling. Access checks use this object. The file does not supply it.",
+        "properties": {
+          "classification": {
+            "minLength": 1,
+            "title": "Classification",
+            "type": "string"
+          },
+          "entity_id": {
+            "minLength": 1,
+            "title": "Entity Id",
+            "type": "string"
+          },
+          "module": {
+            "minLength": 1,
+            "title": "Module",
+            "type": "string"
+          },
+          "product_id": {
+            "minLength": 1,
+            "title": "Product Id",
+            "type": "string"
+          },
+          "role": {
+            "minLength": 1,
+            "title": "Role",
+            "type": "string"
+          },
+          "tenant_id": {
+            "minLength": 1,
+            "title": "Tenant Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "product_id",
+          "tenant_id",
+          "entity_id",
+          "module",
+          "role",
+          "classification"
+        ],
+        "title": "RequestContext",
+        "type": "object"
+      },
+      "ValidationError": {
+        "properties": {
+          "ctx": {
+            "title": "Context",
+            "type": "object"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "title": "Location",
+            "type": "array"
+          },
+          "msg": {
+            "title": "Message",
+            "type": "string"
+          },
+          "type": {
+            "title": "Error Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError",
+        "type": "object"
+      }
+    },
+    "securitySchemes": {
+      "ApiKey": {
+        "description": "Local demo key. The raw key is not logged and is not returned.",
+        "in": "header",
+        "name": "X-API-Key",
+        "type": "apiKey"
+      }
+    }
+  },
+  "info": {
+    "description": "Local demo keys are not production credentials. Send X-API-Key and the scope fields. Health is the only open route.",
+    "summary": "Attendance API. Protected routes require an API key and request scope.",
+    "title": "Attendance Intelligence",
+    "version": "0.1.0"
+  },
+  "openapi": "3.1.0",
+  "paths": {
+    "/export": {
+      "post": {
+        "operationId": "export_records_export_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExportRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "entity_id": {
+                      "title": "Entity Id",
+                      "type": "string"
+                    },
+                    "record_count": {
+                      "title": "Record Count",
+                      "type": "integer"
+                    },
+                    "records": {
+                      "items": {
+                        "additionalProperties": true,
+                        "type": "object"
+                      },
+                      "title": "Records",
+                      "type": "array"
+                    },
+                    "request_id": {
+                      "title": "Request Id",
+                      "type": "string"
+                    },
+                    "role": {
+                      "title": "Role",
+                      "type": "string"
+                    },
+                    "tenant_id": {
+                      "title": "Tenant Id",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "tenant_id",
+                    "entity_id",
+                    "role",
+                    "record_count",
+                    "records"
+                  ],
+                  "title": "ExportResponse",
+                  "type": "object"
+                }
+              },
+              "application/pdf": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              },
+              "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Permitted rows as JSON, or the same rows as an Excel or PDF file."
+          },
+          "400": {
+            "description": "The date filter is not a calendar day."
+          },
+          "401": {
+            "description": "The API key is missing or unknown."
+          },
+          "403": {
+            "description": "The scope does not match the key, or the filter entity is not allowed."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "Attendance metadata is temporarily unavailable."
+          }
+        },
+        "security": [
+          {
+            "ApiKey": []
+          }
+        ],
+        "summary": "Export Records"
+      }
+    },
+    "/feedback": {
+      "post": {
+        "operationId": "activate_feedback_feedback_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "pattern": "^[A-Za-z0-9_.-]{1,128}$",
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FeedbackRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FeedbackActivation"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Missing or unknown API key."
+          },
+          "403": {
+            "description": "Reviewer capability or requested scope is denied."
+          },
+          "404": {
+            "description": "Query reference is unknown, expired, or outside the authorized scope."
+          },
+          "409": {
+            "description": "Reference or evidence changed, an idempotency key was reused, or the expected version is stale."
+          },
+          "413": {
+            "description": "Feedback body exceeds the byte limit."
+          },
+          "415": {
+            "description": "Feedback requires JSON."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueryDependencyError"
+                }
+              }
+            },
+            "description": "Feedback payload is invalid."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueryDependencyError"
+                }
+              }
+            },
+            "description": "Query audit or feedback storage is temporarily unavailable."
+          }
+        },
+        "security": [
+          {
+            "ApiKey": []
+          }
+        ],
+        "summary": "Activate Feedback"
+      }
+    },
+    "/feedback/{example_id}": {
+      "get": {
+        "operationId": "feedback_status_feedback__example_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "example_id",
+            "required": true,
+            "schema": {
+              "pattern": "^[0-9a-f]{64}$",
+              "title": "Example Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FeedbackExampleStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueryDependencyError"
+                }
+              }
+            },
+            "description": "Missing or unknown API key."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueryDependencyError"
+                }
+              }
+            },
+            "description": "Reviewer capability or requested scope is denied."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueryDependencyError"
+                }
+              }
+            },
+            "description": "Example or version is unknown or outside the authorized scope."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueryDependencyError"
+                }
+              }
+            },
+            "description": "Query audit or feedback storage is temporarily unavailable."
+          }
+        },
+        "security": [
+          {
+            "ApiKey": []
+          }
+        ],
+        "summary": "Feedback Status"
+      }
+    },
+    "/feedback/{example_id}/deactivate": {
+      "post": {
+        "operationId": "deactivate_feedback_feedback__example_id__deactivate_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "example_id",
+            "required": true,
+            "schema": {
+              "pattern": "^[0-9a-f]{64}$",
+              "title": "Example Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "pattern": "^[A-Za-z0-9_.-]{1,128}$",
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FeedbackDeactivation"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FeedbackLifecycle"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueryDependencyError"
+                }
+              }
+            },
+            "description": "Missing or unknown API key."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueryDependencyError"
+                }
+              }
+            },
+            "description": "Reviewer capability or requested scope is denied."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueryDependencyError"
+                }
+              }
+            },
+            "description": "Example or version is unknown or outside the authorized scope."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueryDependencyError"
+                }
+              }
+            },
+            "description": "Version, idempotency, policy, or source evidence conflict."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueryDependencyError"
+                }
+              }
+            },
+            "description": "Feedback body exceeds the byte limit."
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueryDependencyError"
+                }
+              }
+            },
+            "description": "Feedback requires JSON."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueryDependencyError"
+                }
+              }
+            },
+            "description": "Feedback payload is invalid."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueryDependencyError"
+                }
+              }
+            },
+            "description": "An unexpected feedback lifecycle operation failed."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueryDependencyError"
+                }
+              }
+            },
+            "description": "Query audit or feedback storage is temporarily unavailable."
+          }
+        },
+        "security": [
+          {
+            "ApiKey": []
+          }
+        ],
+        "summary": "Deactivate Feedback"
+      }
+    },
+    "/feedback/{example_id}/rollback": {
+      "post": {
+        "operationId": "rollback_feedback_feedback__example_id__rollback_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "example_id",
+            "required": true,
+            "schema": {
+              "pattern": "^[0-9a-f]{64}$",
+              "title": "Example Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "pattern": "^[A-Za-z0-9_.-]{1,128}$",
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FeedbackRollback"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FeedbackLifecycle"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueryDependencyError"
+                }
+              }
+            },
+            "description": "Missing or unknown API key."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueryDependencyError"
+                }
+              }
+            },
+            "description": "Reviewer capability or requested scope is denied."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueryDependencyError"
+                }
+              }
+            },
+            "description": "Example or version is unknown or outside the authorized scope."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueryDependencyError"
+                }
+              }
+            },
+            "description": "Version, idempotency, policy, or source evidence conflict."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueryDependencyError"
+                }
+              }
+            },
+            "description": "Feedback body exceeds the byte limit."
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueryDependencyError"
+                }
+              }
+            },
+            "description": "Feedback requires JSON."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueryDependencyError"
+                }
+              }
+            },
+            "description": "Feedback payload is invalid."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueryDependencyError"
+                }
+              }
+            },
+            "description": "An unexpected feedback lifecycle operation failed."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueryDependencyError"
+                }
+              }
+            },
+            "description": "Query audit or feedback storage is temporarily unavailable."
+          }
+        },
+        "security": [
+          {
+            "ApiKey": []
+          }
+        ],
+        "summary": "Rollback Feedback"
+      }
+    },
+    "/health": {
+      "get": {
+        "operationId": "health_health_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "title": "Response Health Health Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Health"
+      }
+    },
+    "/ingest": {
+      "post": {
+        "operationId": "ingest_ingest_post",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_ingest_ingest_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IngestResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "The file could not be ingested. The body has detail and request_id."
+          },
+          "401": {
+            "description": "The API key is missing or unknown."
+          },
+          "403": {
+            "description": "The scope does not match the key, or the filter entity is not allowed."
+          },
+          "409": {
+            "description": "The upload conflicts with retained source evidence."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "Attendance metadata is temporarily unavailable."
+          }
+        },
+        "security": [
+          {
+            "ApiKey": []
+          }
+        ],
+        "summary": "Ingest"
+      }
+    },
+    "/ingest/{job_id}": {
+      "get": {
+        "operationId": "ingest_status_ingest__job_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobStatusResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "The API key is missing or unknown."
+          },
+          "403": {
+            "description": "The scope does not match the key, or the filter entity is not allowed."
+          },
+          "404": {
+            "description": "No job with this id is visible in the caller's scope."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "ApiKey": []
+          }
+        ],
+        "summary": "Ingest Status"
+      }
+    },
+    "/query": {
+      "post": {
+        "operationId": "query_query_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QueryRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueryResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "The date filter is not a calendar day."
+          },
+          "401": {
+            "description": "The API key is missing or unknown."
+          },
+          "403": {
+            "description": "The scope does not match the key, or the filter entity is not allowed."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueryDependencyError"
+                }
+              }
+            },
+            "description": "Required attendance data or query audit storage is temporarily unavailable. The detail is attendance_metadata_unavailable or query_audit_unavailable."
+          }
+        },
+        "security": [
+          {
+            "ApiKey": []
+          }
+        ],
+        "summary": "Query"
+      }
+    }
+  },
+  "servers": [
+    {
+      "url": "http://localhost:8000"
+    }
+  ]
+}

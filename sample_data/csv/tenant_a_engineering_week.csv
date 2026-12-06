@@ -1,0 +1,11 @@
+date,employee_id,employee_name,department,status,check_in,check_out,total_hours
+2026-03-09,E001,Priya Nair,Engineering,Present,09:05,18:02,8.95
+2026-03-09,E002,Arun Mehta,Engineering,WFH,09:30,17:45,8.25
+2026-03-10,E001,Priya Nair,Engineering,Present,09:00,18:10,9.17
+2026-03-10,E002,Arun Mehta,Engineering,Absent,,,0
+2026-03-11,E001,Priya Nair,Engineering,Present,09:12,17:55,8.72
+2026-03-11,E002,Arun Mehta,Engineering,Present,09:40,18:05,8.42
+2026-03-12,E001,Priya Nair,Engineering,Leave,,,0
+2026-03-12,E002,Arun Mehta,Engineering,Present,09:08,18:00,8.87
+2026-03-13,E001,Priya Nair,Engineering,Present,09:01,17:50,8.82
+2026-03-13,E002,Arun Mehta,Engineering,WFH,10:00,18:00,8.0

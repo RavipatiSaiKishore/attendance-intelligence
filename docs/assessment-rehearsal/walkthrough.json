@@ -1,0 +1,361 @@
+{
+  "exports": {
+    "tenant_a": {
+      "rows": 33,
+      "pdf_pages": 16,
+      "request_ids": {
+        "json": "fdb9b1c7-17e9-4e83-b13f-cba80fb1bd51",
+        "xlsx": "705bae00-30c0-4e57-8d8d-6b0063ec8cd3",
+        "pdf": "4f349de3-5af8-4a52-b3cd-1b32fe3f568e"
+      }
+    },
+    "finance_date": {
+      "rows": 2,
+      "pdf_pages": 2,
+      "request_ids": {
+        "json": "0a10be42-2f8d-44ed-84e9-1b361cea01b9",
+        "xlsx": "24dfb2fa-8cf1-4a00-b388-229cb8c383a1",
+        "pdf": "7b9da715-35a2-4c8f-aa66-184eb8a230b9"
+      }
+    },
+    "empty": {
+      "rows": 0,
+      "pdf_pages": 1,
+      "request_ids": {
+        "json": "0eb23091-8988-4041-bfaa-b560d0e44a04",
+        "xlsx": "09130a14-fee2-47d9-a39f-2803f57a6630",
+        "pdf": "b44dc253-c4d4-4a9e-8663-e8b2c0fcad66"
+      }
+    },
+    "tenant_b": {
+      "rows": 20,
+      "pdf_pages": 10,
+      "request_ids": {
+        "json": "10997df5-9074-4962-b2af-3982b8ded69f",
+        "xlsx": "e2b35ea9-ad75-4874-9328-33a93bd2da6a",
+        "pdf": "c5c12c47-7254-4cdb-91a2-59195da76194"
+      }
+    }
+  },
+  "example_id": "7b7d2bf8b5cda9347d70f73b7678825bbee5bfd9cb2ae212e5428331f2fa8924",
+  "feedback_request_ids": {
+    "baseline": "5c0dfa5b-d7e9-4822-a567-e8e3983b8ac3",
+    "activation_v1": "11c8d41f-2759-4359-a016-75caaf2666eb",
+    "applied_v1": "aadc8f0e-07de-4218-9c4b-d8ed5e8d4e8f",
+    "cross_tenant_denial": "fe908dc9-1695-4e44-88b4-0d5e62cee749",
+    "activation_v2": "d3fd5599-bf1b-4204-8eb2-46271da68534",
+    "restart_v2": "49156193-9a57-4c7b-a466-fb8541f2d615",
+    "deactivation": "8b43430d-3ac5-4d16-bfe9-6aa19ee51ca2",
+    "default": "c7b95f2e-7797-4669-b476-c5460e6e3af6",
+    "rollback": "00249219-404b-4896-b784-4f0bfcffa489",
+    "restored_v1": "fbaa1dce-c282-4bc2-b958-5043aff49925",
+    "revoked_evidence": "ecc87031-4be2-45d1-8613-dd1776b90dd5",
+    "stale_rollback": "b171a668-9520-4586-9907-1b9f861f371d"
+  },
+  "health": {
+    "service": "up",
+    "database": "not_implemented",
+    "queue": "not_implemented",
+    "cache": "not_implemented",
+    "search": "not_implemented",
+    "vector": "not_implemented",
+    "model_provider": "not_configured"
+  },
+  "ingestion_jobs": [
+    {
+      "file": "tenant_a_engineering_week.csv",
+      "job_id": "83f7ca6a-6e41-4ec6-ae81-6121d48d6e6e",
+      "request_id": "37baae15-451d-47a4-a865-c11cff7fa49a",
+      "validation_result": "valid",
+      "checksum": "33c362c416ae1ec0587383d6e296cced6e85792bcaa2dca4ed8db8ec313018cb",
+      "status": "completed",
+      "record_count": 10,
+      "failures": []
+    },
+    {
+      "file": "tenant_b_sales_week.csv",
+      "job_id": "683abc50-be18-433a-b36d-dc103543b002",
+      "request_id": "b4a6551b-5b0a-4b34-9b60-cb7ef1e0fb32",
+      "validation_result": "valid",
+      "checksum": "84b953ec98b627df95310a43613b2b82c3cbc9143e403644bbcdddb96b26df87",
+      "status": "completed",
+      "record_count": 10,
+      "failures": []
+    },
+    {
+      "file": "tenant_a_finance_week.xlsx",
+      "job_id": "ba05777c-c0f1-4d0b-82f8-752fbc06059c",
+      "request_id": "d201e9d8-2fdb-4fd3-8f63-31fd887e0df3",
+      "validation_result": "valid",
+      "checksum": "033c5806f4ce26a10fd84d9ebe21aa7cbee139509a1038dafee27b5a00cdff2c",
+      "status": "completed",
+      "record_count": 10,
+      "failures": []
+    },
+    {
+      "file": "tenant_a_people_ops_week.docx",
+      "job_id": "7ee55cbf-4f79-4c44-8324-170fa43d0ec0",
+      "request_id": "a3151ac5-7857-43fa-a281-7030c29ac32c",
+      "validation_result": "valid",
+      "checksum": "ec4c2bc0ef1dc84c67660c522d1fb5b6a4db12261f9c586369ef4e3bdedbd168",
+      "status": "completed",
+      "record_count": 5,
+      "failures": []
+    },
+    {
+      "file": "tenant_a_facilities_week.pdf",
+      "job_id": "c777b98b-552f-44c7-9960-a43ffc6567b7",
+      "request_id": "a198f4b8-758f-4e59-a7cd-008e941a0642",
+      "validation_result": "valid",
+      "checksum": "4cdffe7398cf43d084802153fce380f72a7e1dc060fe6ebaf4887d66f50af329",
+      "status": "completed",
+      "record_count": 5,
+      "failures": []
+    },
+    {
+      "file": "tenant_a_reception_12mar2026.png",
+      "job_id": "889a46ba-116e-485e-b5fb-3038b8995eef",
+      "request_id": "25a1dd79-6172-4693-8a89-30f64f94f1a7",
+      "validation_result": "valid",
+      "checksum": "b253d396f64ef5d2bfa4f8311ab045105beb4ba822bfc1132220938d650a009c",
+      "status": "completed",
+      "record_count": 3,
+      "failures": []
+    }
+  ],
+  "queries": {
+    "presence": {
+      "request_id": "edaea0cb-eb7d-498a-918e-24c1bbe3ca9e",
+      "answer": "Present on 2026-03-12: E002 Arun Mehta (Engineering).",
+      "citations": [
+        {
+          "source_file": "tenant_a_engineering_week.csv",
+          "source_page_or_row": "row 9",
+          "employee_id": "E002",
+          "attendance_date": "2026-03-12"
+        }
+      ],
+      "confidence": 1.0,
+      "retrieval_mode": "structured",
+      "outcome": "answered",
+      "tenant_id": "tenant_a",
+      "entity_id": "ENT-ENG",
+      "role": "hr_admin",
+      "present_employee_ids": [
+        "E002"
+      ],
+      "departments": [],
+      "attended": null,
+      "expected_days": null
+    },
+    "average": {
+      "request_id": "b1b4d023-2e7a-45fc-8e03-a0a7ade40465",
+      "answer": "Average attendance from 2026-03-09 to 2026-03-13 is 80.0% (8 of 10 expected days). Present and work-from-home count as attended. Holiday and unconfirmed rows are excluded.",
+      "citations": [
+        {
+          "source_file": "tenant_a_engineering_week.csv",
+          "source_page_or_row": "row 2",
+          "employee_id": "E001",
+          "attendance_date": "2026-03-09"
+        },
+        {
+          "source_file": "tenant_a_engineering_week.csv",
+          "source_page_or_row": "row 3",
+          "employee_id": "E002",
+          "attendance_date": "2026-03-09"
+        },
+        {
+          "source_file": "tenant_a_engineering_week.csv",
+          "source_page_or_row": "row 4",
+          "employee_id": "E001",
+          "attendance_date": "2026-03-10"
+        },
+        {
+          "source_file": "tenant_a_engineering_week.csv",
+          "source_page_or_row": "row 5",
+          "employee_id": "E002",
+          "attendance_date": "2026-03-10"
+        },
+        {
+          "source_file": "tenant_a_engineering_week.csv",
+          "source_page_or_row": "row 6",
+          "employee_id": "E001",
+          "attendance_date": "2026-03-11"
+        },
+        {
+          "source_file": "tenant_a_engineering_week.csv",
+          "source_page_or_row": "row 7",
+          "employee_id": "E002",
+          "attendance_date": "2026-03-11"
+        },
+        {
+          "source_file": "tenant_a_engineering_week.csv",
+          "source_page_or_row": "row 8",
+          "employee_id": "E001",
+          "attendance_date": "2026-03-12"
+        },
+        {
+          "source_file": "tenant_a_engineering_week.csv",
+          "source_page_or_row": "row 9",
+          "employee_id": "E002",
+          "attendance_date": "2026-03-12"
+        },
+        {
+          "source_file": "tenant_a_engineering_week.csv",
+          "source_page_or_row": "row 10",
+          "employee_id": "E001",
+          "attendance_date": "2026-03-13"
+        },
+        {
+          "source_file": "tenant_a_engineering_week.csv",
+          "source_page_or_row": "row 11",
+          "employee_id": "E002",
+          "attendance_date": "2026-03-13"
+        }
+      ],
+      "confidence": 1.0,
+      "retrieval_mode": "structured",
+      "outcome": "answered",
+      "tenant_id": "tenant_a",
+      "entity_id": "ENT-ENG",
+      "role": "hr_admin",
+      "present_employee_ids": [],
+      "departments": [],
+      "attended": 8,
+      "expected_days": 10
+    },
+    "source": {
+      "request_id": "479e6412-bbb9-48bf-a58e-1dc4b1b62ddb",
+      "answer": "2026-03-12 E002 tenant_a_engineering_week.csv row 9",
+      "citations": [
+        {
+          "source_file": "tenant_a_engineering_week.csv",
+          "source_page_or_row": "row 9",
+          "employee_id": "E002",
+          "attendance_date": "2026-03-12"
+        }
+      ],
+      "confidence": 1.0,
+      "retrieval_mode": "document",
+      "outcome": "answered",
+      "tenant_id": "tenant_a",
+      "entity_id": "ENT-ENG",
+      "role": "hr_admin",
+      "present_employee_ids": [],
+      "departments": [],
+      "attended": null,
+      "expected_days": null
+    },
+    "hybrid": {
+      "request_id": "0f71b300-3e83-4c74-aafc-2aaa0af78e5f",
+      "answer": "Present on 2026-03-12: E002 Arun Mehta (Engineering).\n2026-03-12 E002 tenant_a_engineering_week.csv row 9\nConfidence is limited because the evidence match or extraction is less direct.",
+      "citations": [
+        {
+          "source_file": "tenant_a_engineering_week.csv",
+          "source_page_or_row": "row 9",
+          "employee_id": "E002",
+          "attendance_date": "2026-03-12"
+        }
+      ],
+      "confidence": 0.65,
+      "retrieval_mode": "hybrid",
+      "outcome": "answered",
+      "tenant_id": "tenant_a",
+      "entity_id": "ENT-ENG",
+      "role": "hr_admin",
+      "present_employee_ids": [
+        "E002"
+      ],
+      "departments": [],
+      "attended": null,
+      "expected_days": null
+    },
+    "unavailable": {
+      "request_id": "4e43a761-7010-47c2-b2dc-8842c2f1d590",
+      "answer": "No stored evidence answers this question.",
+      "citations": [],
+      "confidence": 0.0,
+      "retrieval_mode": "document",
+      "outcome": "unavailable",
+      "tenant_id": "tenant_a",
+      "entity_id": "ENT-ENG",
+      "role": "hr_admin",
+      "present_employee_ids": [],
+      "departments": [],
+      "attended": null,
+      "expected_days": null
+    },
+    "cross_tenant_denial": {
+      "detail": "tenant_mismatch",
+      "request_id": "f634923d-61d3-4f60-8e4b-6dcb03121012"
+    }
+  },
+  "feedback_outputs": {
+    "baseline": {
+      "request_id": "5c0dfa5b-d7e9-4822-a567-e8e3983b8ac3",
+      "answer": "2026-03-12 E002 tenant_a_engineering_week.csv row 9",
+      "citations": [
+        {
+          "source_file": "tenant_a_engineering_week.csv",
+          "source_page_or_row": "row 9",
+          "employee_id": "E002",
+          "attendance_date": "2026-03-12"
+        }
+      ],
+      "confidence": 1.0,
+      "retrieval_mode": "document",
+      "outcome": "answered",
+      "tenant_id": "tenant_a",
+      "entity_id": "ENT-ENG",
+      "role": "hr_admin",
+      "present_employee_ids": [],
+      "departments": [],
+      "attended": null,
+      "expected_days": null
+    },
+    "improved": {
+      "request_id": "aadc8f0e-07de-4218-9c4b-d8ed5e8d4e8f",
+      "answer": "Evidence\n\n| Employee | Date | Source | Verified fields |\n| --- | --- | --- | --- |\n| E002 | 2026-03-12 | tenant_a_engineering_week.csv row 9 | check in 09&#58;08 |\n\n2026-03-12 E002 tenant_a_engineering_week.csv row 9",
+      "citations": [
+        {
+          "source_file": "tenant_a_engineering_week.csv",
+          "source_page_or_row": "row 9",
+          "employee_id": "E002",
+          "attendance_date": "2026-03-12"
+        }
+      ],
+      "confidence": 1.0,
+      "retrieval_mode": "document",
+      "outcome": "answered",
+      "tenant_id": "tenant_a",
+      "entity_id": "ENT-ENG",
+      "role": "hr_admin",
+      "present_employee_ids": [],
+      "departments": [],
+      "attended": null,
+      "expected_days": null
+    },
+    "after_rollback": {
+      "request_id": "fbaa1dce-c282-4bc2-b958-5043aff49925",
+      "answer": "Evidence\n\n| Employee | Date | Source | Verified fields |\n| --- | --- | --- | --- |\n| E002 | 2026-03-12 | tenant_a_engineering_week.csv row 9 | check in 09&#58;08 |\n\n2026-03-12 E002 tenant_a_engineering_week.csv row 9\nConfidence is limited because vector search was unavailable. The sources shown were verified by exact lookup.",
+      "citations": [
+        {
+          "source_file": "tenant_a_engineering_week.csv",
+          "source_page_or_row": "row 9",
+          "employee_id": "E002",
+          "attendance_date": "2026-03-12"
+        }
+      ],
+      "confidence": 0.65,
+      "retrieval_mode": "document",
+      "outcome": "answered",
+      "tenant_id": "tenant_a",
+      "entity_id": "ENT-ENG",
+      "role": "hr_admin",
+      "present_employee_ids": [],
+      "departments": [],
+      "attended": null,
+      "expected_days": null
+    }
+  }
+}

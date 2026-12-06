@@ -1,0 +1,225 @@
+%PDF-1.3
+%‚„œ”
+1 0 obj
+<<
+/Type /Catalog
+/Pages 2 0 R
+/Names 9 0 R
+>>
+endobj
+2 0 obj
+<<
+/Type /Pages
+/Count 2
+/Kids [ 3 0 R 5 0 R ]
+>>
+endobj
+3 0 obj
+<<
+/Type /Page
+/Parent 2 0 R
+/MediaBox [ 0 0 612 792 ]
+/Contents 4 0 R
+/Resources <<
+/Font <<
+/F1 <<
+/Type /Font
+/Subtype /Type1
+/BaseFont /Courier
+/Encoding /WinAnsiEncoding
+>>
+>>
+>>
+>>
+endobj
+4 0 obj
+<<
+/Length 1498
+>>
+stream
+BT
+/F1 9 Tf
+40 760 Td
+12 TL
+(request_id: 7b9da715-35a2-4c8f-aa66-184eb8a230b9) Tj
+T*
+(tenant_id: tenant_a) Tj
+T*
+(entity_id: ENT-FIN) Tj
+T*
+(role: hr_admin) Tj
+T*
+(record_count: 2) Tj
+T*
+() Tj
+T*
+(---) Tj
+T*
+(attendance_date: 2026-03-12) Tj
+T*
+(employee_id: E003) Tj
+T*
+(employee_name: Kavya Iyer) Tj
+T*
+(department: Finance) Tj
+T*
+(entity_id: ENT-FIN) Tj
+T*
+(status: present) Tj
+T*
+(check_in: 09:10) Tj
+T*
+(check_out: 18:00) Tj
+T*
+(total_hours: 8.83) Tj
+T*
+(source_file: tenant_a_finance_week.xlsx) Tj
+T*
+(source_page_or_row: Attendance!row 8) Tj
+T*
+(extraction_confidence: 1.0) Tj
+T*
+(review_status: accepted) Tj
+T*
+(product_id: attendance_intelligence) Tj
+T*
+(tenant_id: tenant_a) Tj
+T*
+(module: attendance) Tj
+T*
+(classification: internal) Tj
+T*
+(sensitive_email: ***) Tj
+T*
+(raw_status: P) Tj
+T*
+(note: Email is synthetic and should be masked for roles that cannot see contact fields.) Tj
+T*
+() Tj
+T*
+(---) Tj
+T*
+(attendance_date: 2026-03-12) Tj
+T*
+(employee_id: E004) Tj
+T*
+(employee_name: Rohan Das) Tj
+T*
+(department: Finance) Tj
+T*
+(entity_id: ENT-FIN) Tj
+T*
+(status: absent) Tj
+T*
+(check_in:) Tj
+T*
+(check_out:) Tj
+T*
+(total_hours: 0.0) Tj
+T*
+(source_file: tenant_a_finance_week.xlsx) Tj
+T*
+(source_page_or_row: Attendance!row 9) Tj
+T*
+(extraction_confidence: 1.0) Tj
+T*
+(review_status: accepted) Tj
+T*
+(product_id: attendance_intelligence) Tj
+T*
+(tenant_id: tenant_a) Tj
+T*
+(module: attendance) Tj
+T*
+(classification: internal) Tj
+T*
+(sensitive_email: ***) Tj
+T*
+(raw_status: A) Tj
+T*
+ET
+endstream
+endobj
+5 0 obj
+<<
+/Type /Page
+/Parent 2 0 R
+/MediaBox [ 0 0 612 792 ]
+/Contents 6 0 R
+/Resources <<
+/Font <<
+/F1 <<
+/Type /Font
+/Subtype /Type1
+/BaseFont /Courier
+/Encoding /WinAnsiEncoding
+>>
+>>
+>>
+>>
+endobj
+6 0 obj
+<<
+/Length 135
+>>
+stream
+BT
+/F1 9 Tf
+40 760 Td
+12 TL
+(note: Email is synthetic and should be masked for roles that cannot see contact fields.) Tj
+T*
+() Tj
+T*
+ET
+endstream
+endobj
+7 0 obj
+<<
+/Type /EmbeddedFile
+/Length 1245
+>>
+stream
+[{"attendance_date": "2026-03-12", "employee_id": "E003", "employee_name": "Kavya Iyer", "department": "Finance", "entity_id": "ENT-FIN", "status": "present", "check_in": "09:10", "check_out": "18:00", "total_hours": 8.83, "source_file": "tenant_a_finance_week.xlsx", "source_page_or_row": "Attendance!row 8", "extraction_confidence": 1.0, "review_status": "accepted", "product_id": "attendance_intelligence", "tenant_id": "tenant_a", "module": "attendance", "classification": "internal", "sensitive_email": "***", "raw_status": "P", "note": "Email is synthetic and should be masked for roles that cannot see contact fields."}, {"attendance_date": "2026-03-12", "employee_id": "E004", "employee_name": "Rohan Das", "department": "Finance", "entity_id": "ENT-FIN", "status": "absent", "check_in": null, "check_out": null, "total_hours": 0.0, "source_file": "tenant_a_finance_week.xlsx", "source_page_or_row": "Attendance!row 9", "extraction_confidence": 1.0, "review_status": "accepted", "product_id": "attendance_intelligence", "tenant_id": "tenant_a", "module": "attendance", "classification": "internal", "sensitive_email": "***", "raw_status": "A", "note": "Email is synthetic and should be masked for roles that cannot see contact fields."}]
+endstream
+endobj
+8 0 obj
+<<
+/Type /Filespec
+/F (attendance\055records\056json)
+/EF <<
+/F 7 0 R
+>>
+>>
+endobj
+9 0 obj
+<<
+/EmbeddedFiles 10 0 R
+>>
+endobj
+10 0 obj
+<<
+/Names [ (attendance\055records\056json) 8 0 R ]
+>>
+endobj
+xref
+0 11
+0000000000 65535 f 
+0000000015 00000 n 
+0000000077 00000 n 
+0000000142 00000 n 
+0000000344 00000 n 
+0000001894 00000 n 
+0000002096 00000 n 
+0000002282 00000 n 
+0000003599 00000 n 
+0000003690 00000 n 
+0000003733 00000 n 
+trailer
+<<
+/Size 11
+/Root 1 0 R
+>>
+startxref
+3804
+%%EOF

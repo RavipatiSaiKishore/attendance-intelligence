@@ -1,0 +1,11 @@
+date,employee_id,employee_name,department,status,check_in,check_out,total_hours
+2026-03-09,E101,Neel Kapoor,Sales,Present,09:00,18:00,9.0
+2026-03-09,E102,Tara Bose,Sales,Present,09:15,18:00,8.75
+2026-03-10,E101,Neel Kapoor,Sales,Present,09:02,18:05,9.05
+2026-03-10,E102,Tara Bose,Sales,WFH,09:30,17:30,8.0
+2026-03-11,E101,Neel Kapoor,Sales,Present,08:55,17:50,8.92
+2026-03-11,E102,Tara Bose,Sales,Present,09:10,18:00,8.83
+2026-03-12,E101,Neel Kapoor,Sales,Present,09:00,18:00,9.0
+2026-03-12,E102,Tara Bose,Sales,Absent,,,0
+2026-03-13,E101,Neel Kapoor,Sales,Leave,,,0
+2026-03-13,E102,Tara Bose,Sales,Present,09:20,18:10,8.83
