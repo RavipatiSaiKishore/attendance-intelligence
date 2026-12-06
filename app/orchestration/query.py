@@ -92,12 +92,13 @@ def answer_question(
     tokens = question_tokens(question)
     kind = structured_intent(tokens)
     ranking = kind in {"highest_employee", "highest_department", "lowest"}
+    daily = kind in {"present_on", "count_present"}
     if question_dates is not None:
         parsed, uses_range = question_dates
-        window = parsed if ranking or uses_range == (kind != "present_on") else None
+        window = parsed if ranking or uses_range != daily else None
     elif ranking:
         window = extract_question_window(question)
-    elif kind == "present_on":
+    elif daily:
         day = _single_day(question)
         window = (day, day) if day else None
     else:
@@ -123,7 +124,7 @@ def answer_question(
             return _unavailable(
                 answer_context, "Please ask again with a date range, such as 9-13 March 2026, or a single date.",
             )
-        dates = "a date, such as 12 March 2026" if kind == "present_on" else "a date range, such as 9-13 March 2026"
+        dates = "a date, such as 12 March 2026" if daily else "a date range, such as 9-13 March 2026"
         return _unavailable(answer_context, f"Please ask again with {dates}.")
 
     entities = None if allowed_entities is None else frozenset(
@@ -150,7 +151,7 @@ def answer_question(
             return unavailable
         representative = group[0].record
         if (kind == "present_on" and representative.status != "present") or (
-            kind != "present_on" and representative.status not in EXPECTED
+            not daily and representative.status not in EXPECTED
         ):
             continue
         sources = [
@@ -161,8 +162,8 @@ def answer_question(
             return _unavailable(answer_context, "The attendance result has insufficient source references.")
         citeable[key] = sources
         records.append(sources[0].record)
-    if kind == "present_on":
-        answer = _present_on(answer_context, records, window[0])
+    if daily:
+        answer = _present_on(answer_context, records, window[0], count_only=kind == "count_present")
     elif kind == "average":
         answer = _average(answer_context, records, window)
     else:
@@ -205,6 +206,8 @@ def _has_unsupported_text_scope(question: str) -> bool:
 
 
 def _calculation_facts(record: AttendanceRecord, kind: str) -> tuple:
+    if kind == "count_present":
+        return (record.status == "present",)
     if kind == "present_on":
         if record.status == "present":
             return True, record.employee_name, record.department
@@ -214,8 +217,17 @@ def _calculation_facts(record: AttendanceRecord, kind: str) -> tuple:
     return expected, record.status in ATTENDED, department
 
 
-def _present_on(context: RequestContext, records: list[AttendanceRecord], day: str) -> QueryAnswer:
+def _present_on(
+    context: RequestContext, records: list[AttendanceRecord], day: str, *, count_only: bool,
+) -> QueryAnswer:
     matched = [row for row in records if row.attendance_date == day and row.status == "present"]
+    if count_only and records:
+        count = len({row.employee_id for row in matched})
+        label = "employee" if count == 1 else "employees"
+        return _answered(
+            context, answer=f"Present on {day}: {count} {label}.", records=records,
+            present_employee_ids=sorted({row.employee_id for row in matched}),
+        )
     if not matched:
         return _unavailable(context, f"No confirmed attendance evidence for {day}.")
     matched.sort(key=lambda row: row.employee_id)

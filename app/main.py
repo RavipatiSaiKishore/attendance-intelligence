@@ -8,6 +8,7 @@ import uuid
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from sqlalchemy import select
 
 from app.api.routes.export import router as export_router
 from app.api.routes.feedback import router as feedback_router
@@ -23,8 +24,22 @@ from app.generation.providers import build_provider
 from app.ingestion.errors import IngestConflict, IngestError
 from app.stores.cache.search_cache import SearchCache, build_search_cache
 from app.stores.metadata.errors import MetadataUnavailable
+from app.stores.metadata.models import ChunkRow, DocumentRow, IngestJobRow
 from app.stores.metadata.store import MetadataStore
 from app.stores.vector.index import VectorIndex, build_vector_index
+
+
+def _dependency_status(probe) -> str:
+    try:
+        probe()
+    except Exception:
+        return "unavailable"
+    return "up"
+
+
+def _table_probe(engine, id_column) -> None:
+    with engine.connect() as connection:
+        connection.execute(select(id_column).limit(1))
 
 
 def _provider_target(
@@ -85,6 +100,8 @@ def create_app(
     application.state.registry = registry or default_registry(settings)
     application.state.vector_index = vector_index or build_vector_index(
         settings.qdrant_url, timeout_seconds=settings.retrieval_vector_timeout_seconds,
+        embedding_origin=settings.ollama_base_url, embedding_model=settings.retrieval_embedding_model,
+        embedding_dimension=settings.retrieval_embedding_dimension,
     )
     application.state.search_cache = search_cache or build_search_cache(
         settings.redis_url, timeout_seconds=settings.retrieval_redis_timeout_seconds,
@@ -134,13 +151,16 @@ def create_app(
 
     @application.get("/health")
     def health() -> dict[str, str]:
+        state = application.state
+        engine = state.store.engine
+        queue = _dependency_status(lambda: _table_probe(engine, IngestJobRow.id))
         return {
             "service": "up",
-            "database": "not_implemented",
-            "queue": "not_implemented",
-            "cache": "not_implemented",
-            "search": "not_implemented",
-            "vector": "not_implemented",
+            "database": _dependency_status(lambda: _table_probe(engine, DocumentRow.id)),
+            "queue": "synchronous" if queue == "up" else queue,
+            "cache": state.search_cache.health_status(),
+            "search": _dependency_status(lambda: _table_probe(engine, ChunkRow.id)),
+            "vector": _dependency_status(state.vector_index.client.get_collections),
             **generation.diagnostics(),
         }
 

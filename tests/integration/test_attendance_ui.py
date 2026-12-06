@@ -78,6 +78,13 @@ def test_streamlit_assessment_workflow(tmp_path, monkeypatch):
 
         ui.sidebar.radio[0].set_value("Attendance chat").run()
         assert len(ui.chat_message) == 4
+        ui.chat_input[0].set_value("How many employees were present on 12 March 2026?").run()
+        _, count = ui.session_state["query_result"]
+        assert count["answer"] == "Present on 2026-03-12: 1 employee."
+        assert {citation["employee_id"] for citation in count["citations"]} == {"E001", "E002"}
+        ui.chat_input[0].set_value("What time did Arun Mehta check in on 12 March 2026?").run()
+        _, check_in = ui.session_state["query_result"]
+        assert check_in["outcome"] == "answered" and "Check-in 09:08" in check_in["answer"]
         for group in ("employee", "department"):
             ui.chat_input[0].set_value(f"Which {group} had the highest attendance?").run()
             _, clarification = ui.session_state["query_result"]

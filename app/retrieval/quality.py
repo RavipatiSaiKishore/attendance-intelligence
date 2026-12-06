@@ -30,8 +30,8 @@ _STOP = set("""
     january february march april may june july august september october november december
 """.split())
 _FIELDS = {
-    "check_in": re.compile(r"\bcheck[-\s]*in\b|\barrival\b"),
-    "check_out": re.compile(r"\bcheck[-\s]*out\b|\bdeparture\b"),
+    "check_in": re.compile(r"\bcheck[-\s]*in\b|\barriv(?:al|e|ed)\b"),
+    "check_out": re.compile(r"\bcheck[-\s]*out\b|\bdepart(?:ure|ed)?\b"),
     "total_hours": re.compile(r"\b(?:total\s+hours|hours\s+worked|working\s+hours)\b"),
     "department": re.compile(r"\b(?:which|what)\s+department\b"),
     "employee_name": re.compile(r"\bemployee(?:'s)?\s+name\b"),

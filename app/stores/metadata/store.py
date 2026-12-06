@@ -209,6 +209,8 @@ class MetadataStore:
                 record_count=len(records),
             )
             session.add(document)
+            # PostgreSQL requires the parent row before inserts that reference its ID.
+            session.flush()
             rows = self._rows(document.id, records)
             session.add_all(rows)
             from app.ingestion.chunks import attach_chunks

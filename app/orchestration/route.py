@@ -143,12 +143,29 @@ def answer_document(
     if reason is not None:
         return replace(_document_failure(reason), packing_ms=packing_ms)
     citations = unique_citations([packed_citation(entry) for entry in pack.entries])
-    lines = [
-        " ".join(part for part in (
-            item.attendance_date, item.employee_id, item.source_file, item.source_page_or_row
-        ) if part)
-        for item in citations
-    ]
+    if clock_fields := tuple(
+        (field, label) for field, label in (
+            ("check_in", "Check-in"), ("check_out", "Check-out"), ("total_hours", "Total hours"),
+        ) if field in coverage.fields
+    ):
+        lines = []
+        for entry in pack.entries:
+            facts = ", ".join(
+                f"{label} {value}" for field, label in clock_fields
+                if (value := getattr(entry, field)) is not None
+            )
+            if facts:
+                lines.append(
+                    f"{entry.attendance_date} {entry.employee_id or '[redacted]'}: {facts}. "
+                    f"Source: {entry.source_file} {entry.source_page_or_row}"
+                )
+    else:
+        lines = [
+            " ".join(part for part in (
+                item.attendance_date, item.employee_id, item.source_file, item.source_page_or_row
+            ) if part)
+            for item in citations
+        ]
     packed_exact = {
         item.chunk.employee_id for item in selection.candidates
         if item.chunk.id in chosen and "keyword" in item.sources
@@ -401,7 +418,7 @@ def _answer_hybrid_once(
                 f"{STRUCTURED_CONFLICT}\n{evidence.answer}"
                 if rows.reason == "conflicting_evidence" else
                 f"{_AGGREGATE_OMITTED}\n{evidence.answer}" if structured_intent(question_tokens(question))
-                in {"average", "highest_department", "highest_employee", "lowest"} else evidence.answer
+                in {"count_present", "average", "highest_department", "highest_employee", "lowest"} else evidence.answer
             ),
             citations=list(evidence.citations),
             confidence=evidence.confidence,
@@ -590,7 +607,9 @@ def retrieve(
     ) if rows else document_pack
     packed_sources = {source_key(entry) for entry in final_pack.entries}
     structured_complete = all(source_key(entry) in packed_sources for entry in structured_entries)
-    comparison = structured_intent(question_tokens(request.question)) in {"highest_department", "highest_employee", "lowest"}
+    fixed_calculation = structured_intent(question_tokens(request.question)) in {
+        "count_present", "highest_department", "highest_employee", "lowest",
+    }
     required_legs_answered = request.route != "hybrid" or (
         structured_outcome == document_outcome == "answered"
     )
@@ -615,7 +634,7 @@ def retrieve(
             and result.retrieval_mode == request.route
             and bool(final_pack.entries)
             and structured_complete
-            and not comparison
+            and not fixed_calculation
             and required_legs_answered
         ),
         stage_ms=stage_ms,

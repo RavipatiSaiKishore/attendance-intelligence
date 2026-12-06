@@ -13,7 +13,11 @@ def main() -> None:
         raise SystemExit("Set QDRANT_URL to the persistent index before running backfill.")
     registry = default_registry(settings)
     store = MetadataStore(settings.attendance_database_url)
-    index = build_vector_index(settings.qdrant_url)
+    index = build_vector_index(
+        settings.qdrant_url, timeout_seconds=settings.retrieval_vector_timeout_seconds,
+        embedding_origin=settings.ollama_base_url, embedding_model=settings.retrieval_embedding_model,
+        embedding_dimension=settings.retrieval_embedding_dimension,
+    )
     for key in (settings.tenant_a_api_key, settings.tenant_b_api_key):
         caller = registry.authenticate(key)
         if caller is None or not caller.entity_ids:

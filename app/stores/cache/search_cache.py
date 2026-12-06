@@ -161,6 +161,9 @@ def _is_employee_id(term: str) -> bool:
 
 
 class SearchCache:
+    def health_status(self) -> str:
+        return "not_configured"
+
     def get(self, key: str) -> list[str] | None:
         raise NotImplementedError
 
@@ -175,6 +178,9 @@ class _MemoryEntry:
 
 
 class MemorySearchCache(SearchCache):
+    def health_status(self) -> str:
+        return "in_memory"
+
     def __init__(
         self,
         *,
@@ -215,6 +221,12 @@ class RedisSearchCache(SearchCache):
     def __init__(self, client: object, *, ttl_seconds: int = CACHE_TTL_SECONDS) -> None:
         self.client = client
         self.ttl_seconds = ttl_seconds
+
+    def health_status(self) -> str:
+        try:
+            return "up" if self.client.ping() else "unavailable"  # type: ignore[attr-defined]
+        except Exception:
+            return "unavailable"
 
     def get(self, key: str) -> list[str] | None:
         try:

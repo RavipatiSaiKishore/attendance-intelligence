@@ -5,11 +5,15 @@ from typing import Literal
 
 from app.domain.models import RouteName as RouteName
 
-StructuredIntent = Literal["present_on", "average", "highest_department", "highest_employee", "lowest"]
+StructuredIntent = Literal["present_on", "count_present", "average", "highest_department", "highest_employee", "lowest"]
 
 _TOKEN = re.compile(r"[^\W_]+")
 _DOCUMENT_TOKENS = {"source", "evidence", "citation"}
 _RECORD_ORIGIN = re.compile(r"\bwhere\s+the\s+record\s+came\s+from\b")
+CLOCK_QUESTION = re.compile(
+    r"\b(?:what\s+time|when)\s+did\s+([^?;.!]+?)\s+"
+    r"(?:check[ -]+(?:in|out)|arrive|depart)\b", re.IGNORECASE,
+)
 
 
 _NEGATED_ATTENDANCE = re.compile(
@@ -28,6 +32,8 @@ def question_tokens(question: str) -> set[str]:
 
 
 def structured_intent(tokens: set[str]) -> StructuredIntent | None:
+    if "present" in tokens and ({"how", "many"} <= tokens or "count" in tokens):
+        return "count_present"
     if {"who", "present"} <= tokens and tokens & {"was", "were", "is"}:
         return "present_on"
     if {"average", "attendance"} <= tokens:
@@ -42,7 +48,8 @@ def structured_intent(tokens: set[str]) -> StructuredIntent | None:
 
 
 def requests_document(question: str, tokens: set[str]) -> bool:
-    return bool(tokens & _DOCUMENT_TOKENS or _RECORD_ORIGIN.search(question.casefold()))
+    text = question.casefold()
+    return bool(tokens & _DOCUMENT_TOKENS or _RECORD_ORIGIN.search(text) or CLOCK_QUESTION.search(text))
 
 
 def classify_route(question: str) -> RouteName:

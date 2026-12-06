@@ -24,6 +24,8 @@ class AuthSettings(BaseSettings):
     qdrant_url: str = ""
     redis_url: str = ""
     retrieval_vector_timeout_seconds: int = Field(default=5, ge=1, le=60)
+    retrieval_embedding_model: str = ""
+    retrieval_embedding_dimension: int = Field(default=768, ge=1, le=4096)
     retrieval_redis_timeout_seconds: float = Field(default=2, gt=0, le=60)
     retrieval_metadata_timeout_seconds: int = Field(default=5, ge=1, le=60)
     generation_provider: Literal["disabled", "ollama"] = "disabled"

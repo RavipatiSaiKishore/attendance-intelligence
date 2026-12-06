@@ -5,7 +5,7 @@ from dataclasses import dataclass
 
 from app.retrieval.contracts import Reason
 from app.retrieval.limits import EXACT_SEARCH_LIMIT as EXACT_LIMIT
-from app.orchestration.intent import has_negated_attendance
+from app.orchestration.intent import CLOCK_QUESTION, has_negated_attendance
 from app.orchestration.query import (
     ISO_DATE, ISO_RANGE, MONTH_RANGE, SINGLE_DATE, extract_question_window,
 )
@@ -82,6 +82,8 @@ def prepare_question(
     if len(ids) + len(names) > MAX_EMPLOYEE_LOOKUPS:
         raise RewriteFailure("too_many_subjects")
     rewritten = _SOURCE_PREFIX.sub("", normalized)
+    if CLOCK_QUESTION.match(rewritten):
+        rewritten = re.sub(r"^(?:what time|when) did\s+", "", rewritten, flags=re.I)
     rewritten = re.sub(r"^(?:for|about|of)\s+", "", rewritten, flags=re.I).strip()
     if not any(character.isalnum() for character in rewritten):
         rewritten = original
@@ -126,6 +128,7 @@ def _explicit_names(question: str) -> tuple[str, ...]:
     names = {}
     clauses = [match[1] for match in _SUBJECT.finditer(question)]
     clauses.extend(match[1] for match in _POSSESSIVE_SUBJECT.finditer(question))
+    clauses.extend(match[1] for match in CLOCK_QUESTION.finditer(question))
     for clause in clauses:
         clause = re.split(r"\s+(?:on|from|for|in|during|as|show|ignore)\b|\(", clause, maxsplit=1, flags=re.I)[0]
         clause = re.sub(r"\b(?:and|or)\s*$", "", clause, flags=re.I)

@@ -10,7 +10,7 @@ The architecture figure is a responsibility diagram. These are the local tools f
 |---|---|---|
 | API | FastAPI and scoped API keys | Gateway authentication and request scope |
 | Records, jobs, feedback, and audit | SQLite locally, PostgreSQL in Compose | SQL metadata store |
-| Vectors | Qdrant | Kept as drawn |
+| Vectors | Qdrant with optional local Ollama embeddings | Token-hash vectors keep the default demo self-contained |
 | Exact / keyword search | Scoped SQL lookups | Exact-search substitute for OpenSearch |
 | Cache | In-memory locally, Redis when configured | Search result ID cache |
 | Ingest processing | Synchronous job tracking and retry | Failed vector indexing can be retried by re-uploading the same source |
@@ -53,8 +53,9 @@ docker compose up --build
 ```
 
 Open Streamlit at `http://127.0.0.1:8501`. The API listens on `http://127.0.0.1:8000`.
-`GET /health` is open and reports service and provider diagnostics. Check
-dependency readiness separately. Compose uses PostgreSQL and Qdrant volumes.
+`GET /health` is open and reports database and search table access, ingest
+job storage, cache reachability, Qdrant reachability, and provider configuration.
+Compose uses PostgreSQL and Qdrant volumes.
 Upload the sample files in Streamlit to populate this setup. Compose starts
 with a separate database from the local SQLite setup.
 
@@ -176,13 +177,29 @@ root with the same database setting.
 
 ## Implementation and MVP limits
 
-See the [architecture diagram](docs/architecture/system-architecture.md), [canonical attendance schema](docs/schema/attendance-record.json), and [assessment walkthrough](docs/architecture/assessment-submission-signoff.md). The verified submission path uses a local API, SQLite, in-memory Qdrant and cache, and actual OCR. The Compose configuration supplies PostgreSQL, Redis, and Qdrant. The health endpoint reports service startup and provider status. Its other dependency fields are placeholders, so verify readiness with the appropriate dependency check or operation.
+See the [architecture diagram](docs/architecture/system-architecture.md), [canonical attendance schema](docs/schema/attendance-record.json), and [assessment walkthrough](docs/architecture/assessment-submission-signoff.md). The local test setup uses SQLite and in-memory Qdrant and cache. Compose supplies PostgreSQL, Redis, and Qdrant. Ingest runs synchronously and records job state in SQL. The health endpoint reports this as `synchronous`. Vector diagnostics measure Qdrant reachability. Model provider status describes configuration and observed failures.
 
 Structured questions are answered from accepted rows only. Document and hybrid questions use the scoped chunk search behind the cache. Unsupported question text returns unavailable without searching. Present, average, highest-employee, highest-department, and lowest-department results are calculated in code. Rankings use the share of expected days attended and return all ties. If a ranking question omits the period, the response asks for a date range. A date with no accepted rows returns unavailable. Unconfirmed scan rows are excluded. Tenant B cannot appear in Tenant A's count.
+
+Ask “How many employees were present on 12 March 2026?” for a cited count of
+employees marked present. A confirmed day with no present records returns zero.
+Ask “What time did Arun Mehta check in on 12 March 2026?” for the verified time
+and its source. The deterministic answer uses the approved clock field even
+when the generation provider is disabled or unavailable.
 
 Ingestion reads CSV, Excel, Word, text PDF, and the scanned reception image. The OCR parser supports the bundled reception register layout. Uncertain fields require review before the row can support a query. Ingestion runs synchronously and records job state. Repeating a checksum in its original scope reuses the canonical records, and a changed upload supersedes the previous version. Optional Ollama generation and the assessed feedback presentation policy are described below.
 
 ## Retrieval index upgrades
+
+The default embedder hashes tokens into vectors and approximates word overlap.
+To enable learned semantic embeddings, run a local-only Ollama instance with
+a model such as `nomic-embed-text`, set `RETRIEVAL_EMBEDDING_MODEL=nomic-embed-text`
+and `RETRIEVAL_EMBEDDING_DIMENSION=768`, and set `OLLAMA_BASE_URL` to the local
+server origin. The adapter uses Ollama's [embedding API](https://docs.ollama.com/api/embed).
+Use a distinct model name when changing model weights. Each model and
+dimension uses its own Qdrant collection. Re-upload existing files in their
+original scope or run the backfill below with the API's embedding settings.
+The default Compose demo does not start Ollama.
 
 Document retrieval accepts calendar days and supported inclusive ranges, such as `12 March 2026`, `9-13 March 2026` and `2026-03-09 to 2026-03-13`. Exact employee IDs preserve their case. Exact names are resolved within the permitted entities and dates. Ambiguous names require an employee ID. Question text is limited to 4,096 UTF-8 bytes, with up to eight explicit employee lookups per question.
 

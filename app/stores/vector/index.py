@@ -24,7 +24,7 @@ from qdrant_client.models import (
 from app.domain.models import RequestContext
 from app.retrieval.limits import VECTOR_SEARCH_LIMIT as SEARCH_LIMIT
 from app.stores.metadata.store import MetadataStore, StoredChunk
-from app.stores.vector.embedding import Embedder, LocalEmbedder
+from app.stores.vector.embedding import Embedder, LocalEmbedder, OllamaEmbedder
 
 COLLECTION = "attendance_chunks"
 PAYLOAD_VERSION = 2
@@ -43,6 +43,7 @@ class VectorIndex:
     def __init__(self, client: QdrantClient, embedder: Embedder | None = None) -> None:
         self.client = client
         self.embedder = embedder or LocalEmbedder()
+        self.collection = getattr(self.embedder, "collection", COLLECTION)
 
     def index_document(
         self,
@@ -87,7 +88,7 @@ class VectorIndex:
         if not active_sources:
             return []
         try:
-            if not self.client.collection_exists(COLLECTION):
+            if not self.client.collection_exists(self.collection):
                 if window is not None:
                     raise IndexFailure("dated index not ready")
                 return []
@@ -109,11 +110,11 @@ class VectorIndex:
                 ids = expected[start:start + VECTOR_ID_BATCH]
                 scoped_filter = Filter(must=[*filters.must, HasIdCondition(has_id=ids)])
                 if window is not None:
-                    count = self.client.count(collection_name=COLLECTION, count_filter=scoped_filter, exact=True)
+                    count = self.client.count(collection_name=self.collection, count_filter=scoped_filter, exact=True)
                     if count.count != len(ids):
                         raise IndexFailure("dated index not ready")
                 found = self.client.query_points(
-                    collection_name=COLLECTION,
+                    collection_name=self.collection,
                     query=query,
                     query_filter=scoped_filter,
                     limit=SEARCH_LIMIT,
@@ -155,13 +156,13 @@ class VectorIndex:
 
     def _prepare(self) -> None:
         try:
-            if not self.client.collection_exists(COLLECTION):
+            if not self.client.collection_exists(self.collection):
                 self.client.create_collection(
-                    collection_name=COLLECTION,
+                    collection_name=self.collection,
                     vectors_config=VectorParams(size=self.embedder.dimension, distance=Distance.COSINE),
                 )
                 return
-            info = self.client.get_collection(COLLECTION)
+            info = self.client.get_collection(self.collection)
             size = info.config.params.vectors.size
         except IndexFailure:
             raise
@@ -174,7 +175,7 @@ class VectorIndex:
         if not chunk_ids:
             return set()
         try:
-            records = self.client.retrieve(collection_name=COLLECTION, ids=chunk_ids)
+            records = self.client.retrieve(collection_name=self.collection, ids=chunk_ids)
         except Exception as exc:
             raise IndexFailure("vector store unavailable") from exc
         return {
@@ -185,7 +186,7 @@ class VectorIndex:
     def _upsert(self, chunk: StoredChunk, vector: list[float]) -> None:
         try:
             self.client.upsert(
-                collection_name=COLLECTION,
+                collection_name=self.collection,
                 points=[
                     PointStruct(
                         id=chunk.id,
@@ -213,7 +214,7 @@ class VectorIndex:
     def _delete_document(self, document_id: str) -> None:
         try:
             self.client.delete(
-                collection_name=COLLECTION,
+                collection_name=self.collection,
                 points_selector=FilterSelector(
                     filter=Filter(
                         must=[FieldCondition(key="document_id", match=MatchValue(value=document_id))]
@@ -244,11 +245,15 @@ class VectorIndex:
         )
 
 
-def build_vector_index(qdrant_url: str = "", *, timeout_seconds: int = 5) -> VectorIndex:
+def build_vector_index(
+    qdrant_url: str = "", *, timeout_seconds: int = 5,
+    embedding_origin: str = "", embedding_model: str = "", embedding_dimension: int = 768,
+) -> VectorIndex:
     """Use Compose Qdrant when a URL is configured. Tests and local runs use memory."""
 
     if qdrant_url.strip():
         client = QdrantClient(url=qdrant_url.strip(), timeout=timeout_seconds)
     else:
         client = QdrantClient(location=":memory:")
-    return VectorIndex(client)
+    embedder = OllamaEmbedder(embedding_origin, embedding_model, embedding_dimension, timeout_seconds) if embedding_model else None
+    return VectorIndex(client, embedder)

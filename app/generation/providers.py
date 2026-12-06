@@ -26,7 +26,7 @@ class _NoRedirect(HTTPRedirectHandler):
         return None
 
 
-def _local_endpoint(origin: str) -> str:
+def local_ollama_endpoint(origin: str, path: str) -> str:
     origin = origin.strip()
     if any(char.isspace() or ord(char) < 32 for char in origin):
         raise ValueError("OLLAMA_BASE_URL must be a local HTTP origin.")
@@ -43,19 +43,27 @@ def _local_endpoint(origin: str) -> str:
         or port == 0
     ):
         raise ValueError("OLLAMA_BASE_URL must be a local HTTP origin.")
-    return urlunsplit((parts.scheme, parts.netloc, "/api/generate", "", ""))
+    return urlunsplit((parts.scheme, parts.netloc, path, "", ""))
+
+
+def is_local_ollama_model(model: str) -> bool:
+    return bool(_MODEL.fullmatch(model) and not _CLOUD_MODEL.search(model))
+
+
+def local_ollama_opener():
+    return build_opener(ProxyHandler({}), _NoRedirect())
 
 
 class OllamaProvider:
     def __init__(self, origin: str, model: str, *, timeout: float) -> None:
-        self._endpoint = _local_endpoint(origin)
-        if not _MODEL.fullmatch(model) or _CLOUD_MODEL.search(model):
+        self._endpoint = local_ollama_endpoint(origin, "/api/generate")
+        if not is_local_ollama_model(model):
             raise ValueError("GENERATION_MODEL must be a valid local model name.")
         if not math.isfinite(timeout) or not 0 < timeout <= 60:
             raise ValueError("GENERATION_TIMEOUT_SECONDS must be within the supported range.")
         self._model = model
         self._timeout = timeout
-        self._opener = build_opener(ProxyHandler({}), _NoRedirect())
+        self._opener = local_ollama_opener()
 
     def generate(self, request: ProviderRequest) -> ProviderResponse:
         return self.generate_with_timeout(request, timeout=self._timeout)

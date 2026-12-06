@@ -135,14 +135,14 @@ def test_invalid_or_abstaining_provider_records_fixed_reason_and_verified_fallba
     response = ask(api)
     assert response.status_code == 200, response.text
     assert response.json()["outcome"] == "answered"
-    assert "check-in" not in response.json()["answer"]
+    assert "Check-in 09:08" in response.json()["answer"]
     start, terminal = audited(audit, response)
     assert terminal.payload["validation_reason"] == reason
     assert terminal.payload["fallback"] == "validation_failed"
     assert terminal.payload["rendering"] == "deterministic"
     assert terminal.payload["confidence"] == response.json()["confidence"]
     assert terminal.payload["public_sources"] == start.payload["packed_sources"]
-    for protected in (KEY, SECRET, QUESTION, '"check_in"'):
+    for protected in (KEY, SECRET, QUESTION, "09:08"):
         assert protected not in json.dumps((start.payload, terminal.payload))
 
 
