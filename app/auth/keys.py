@@ -30,6 +30,7 @@ class AuthSettings(BaseSettings):
     retrieval_metadata_timeout_seconds: int = Field(default=5, ge=1, le=60)
     generation_provider: Literal["disabled", "ollama"] = "disabled"
     ollama_base_url: str = "http://localhost:11434"
+    groq_api_key: SecretStr = SecretStr("")
     generation_model: str = ""
     generation_timeout_seconds: float = Field(default=5, gt=0, le=60)
     generation_deadline_seconds: float = Field(default=8, gt=0, le=60)

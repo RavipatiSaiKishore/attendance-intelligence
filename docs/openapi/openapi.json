@@ -2015,6 +2015,85 @@
         ],
         "summary": "Query"
       }
+    },
+    "/query/intent": {
+      "post": {
+        "operationId": "query_intent_query_intent_post",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "date_follow_up",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Date Follow Up",
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QueryRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "enum": [
+                      "employee_threshold",
+                      "minimum_attendance",
+                      "highest_employee",
+                      "lowest_employee",
+                      "average_attendance",
+                      "work_from_home",
+                      "absent",
+                      "leave",
+                      "holiday",
+                      "present",
+                      "all_available_dates",
+                      "other"
+                    ],
+                    "type": "string"
+                  },
+                  "title": "Response Query Intent Query Intent Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "The API key is missing or unknown."
+          },
+          "403": {
+            "description": "The scope does not match the key, or the filter entity is not allowed."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "ApiKey": []
+          }
+        ],
+        "summary": "Query Intent"
+      }
     }
   },
   "servers": [

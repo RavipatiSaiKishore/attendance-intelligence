@@ -4,7 +4,9 @@ import json
 import logging
 from pathlib import Path
 
+import httpx
 from fastapi.testclient import TestClient
+from pydantic import SecretStr
 
 from app.auth.keys import Caller, KeyRegistry, build_registry
 from app.domain.models import AttendanceRecord, RequestContext
@@ -32,6 +34,38 @@ def scope(tenant_id: str = "tenant_a", entity_id: str = "ENT-ENG") -> dict[str, 
         "role": "hr_admin",
         "classification": "internal",
     }
+
+
+def test_intent_provider_gets_only_task_words_and_leaves_scoped_audit(monkeypatch) -> None:
+    api, _ = client()
+    api.app.state.groq_api_key = SecretStr("test-groq-key")
+    sent = []
+
+    def post(_client, url, **kwargs):
+        sent.append(kwargs["json"]["messages"][-1]["content"])
+        if len(sent) == 2:
+            raise httpx.ReadTimeout("simulated timeout")
+        return httpx.Response(
+            200, request=httpx.Request("POST", url),
+            json={"choices": [{"message": {"content": '{"operation":"work_from_home"}'}}]},
+        )
+
+    monkeypatch.setattr(httpx.Client, "post", post)
+    body = {**scope(), "question": "Did Priya Nair telecommute on 18 March 2026? E002 priya@example.test"}
+    headers = {"X-API-Key": TENANT_A_KEY}
+    assert api.request("POST", "/query/intent", json={**body, "tenant_id": "tenant_b"}, headers=headers).status_code == 403
+    assert sent == []
+    for operation, outcome in (("work_from_home", "classified"), ("other", "provider_unavailable")):
+        response = api.request("POST", "/query/intent", json=body, headers=headers)
+        assert response.json() == {"operation": operation}
+        assert sent[-1] == "did [detail] telecommute on [detail]"
+        events = api.app.state.query_audit.read(
+            response.headers["X-Request-ID"], RequestContext(**scope()), api.app.state.registry.authenticate(TENANT_A_KEY).entity_ids,
+        )
+        assert [event.event_type for event in events] == ["start", "terminal"]
+        assert events[-1].payload["outcome"] == outcome
+        assert events[-1].payload["operation"] == operation
+        assert "priya" not in str(events).lower()
 
 
 def test_health_is_open_and_query_without_a_key_does_not_answer(monkeypatch) -> None:
@@ -253,6 +287,7 @@ def test_openapi_file_documents_the_routes() -> None:
     assert set(saved["paths"]) == {
         "/health", "/ingest", "/ingest/{job_id}", "/query", "/export", "/feedback",
         "/feedback/{example_id}", "/feedback/{example_id}/deactivate", "/feedback/{example_id}/rollback",
+        "/query/intent",
     }
     feedback = saved["paths"]["/feedback"]["post"]
     assert {"ApiKey": []} in feedback["security"]

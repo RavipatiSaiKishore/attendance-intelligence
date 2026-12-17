@@ -5,9 +5,9 @@ from dataclasses import dataclass
 
 from app.retrieval.contracts import Reason
 from app.retrieval.limits import EXACT_SEARCH_LIMIT as EXACT_LIMIT
-from app.orchestration.intent import CLOCK_QUESTION, has_negated_attendance
+from app.orchestration.intent import ABOVE_PERCENT, BELOW_PERCENT, EXACT_PERCENT, MINIMUM_PERCENT, CLOCK_QUESTION, has_negated_attendance
 from app.orchestration.query import (
-    ISO_DATE, ISO_RANGE, MONTH_RANGE, SINGLE_DATE, extract_question_window,
+    FULL_DATE_RANGE, ISO_DATE, ISO_RANGE, MONTH_RANGE, SINGLE_DATE, extract_question_window,
 )
 
 MAX_QUESTION_BYTES = 4096
@@ -93,7 +93,9 @@ def prepare_question(
 def parse_dates(
     normalized: str, on_date: str | None = None, window: tuple[str, str] | None = None,
 ) -> tuple[tuple[str, str] | None, tuple[tuple[str, str] | None, bool], str]:
-    pieces = [*MONTH_RANGE.finditer(normalized), *ISO_RANGE.finditer(normalized)]
+    pieces = [
+        *FULL_DATE_RANGE.finditer(normalized), *MONTH_RANGE.finditer(normalized), *ISO_RANGE.finditer(normalized),
+    ]
     uses_range = bool(pieces)
     if len(pieces) > 1:
         raise RewriteFailure("invalid_question_date")
@@ -114,7 +116,10 @@ def parse_dates(
         if parsed_window is None:
             raise RewriteFailure("invalid_question_date")
         remainder = normalized[:piece.start()] + " " + normalized[piece.end():]
-    if _DATE_LIKE.search(remainder) or _UNSUPPORTED_DATE.search(remainder) or re.search(r"\b(?:on|since|before|after|between|from|until|for)\s+\d", remainder, re.I):
+    date_remainder = remainder
+    for comparator in (MINIMUM_PERCENT, ABOVE_PERCENT, BELOW_PERCENT, EXACT_PERCENT):
+        date_remainder = comparator.sub(" ", date_remainder)
+    if _DATE_LIKE.search(date_remainder) or _UNSUPPORTED_DATE.search(date_remainder) or re.search(r"\b(?:on|since|before|after|between|from|until|for)\s+\d", date_remainder, re.I):
         raise RewriteFailure("invalid_question_date")
     windows = [value for value in (parsed_window, window, (on_date, on_date) if on_date else None) if value]
     if windows:

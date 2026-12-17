@@ -34,7 +34,7 @@ def package_files(root: Path) -> list[str]:
     for folder, suffixes in FOLDERS.items():
         for path in (root / folder).rglob("*"):
             relative = path.relative_to(root)
-            if any(part.startswith(".") or part == "__pycache__" for part in relative.parts):
+            if any(part.startswith((".", "~$")) or part == "__pycache__" for part in relative.parts):
                 continue
             if path.is_file() and path.suffix in suffixes:
                 files.add(relative.as_posix())

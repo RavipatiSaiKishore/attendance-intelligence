@@ -87,10 +87,14 @@ def test_streamlit_assessment_workflow(tmp_path, monkeypatch):
         assert check_in["outcome"] == "answered" and "Check-in 09:08" in check_in["answer"]
         for group in ("employee", "department"):
             ui.chat_input[0].set_value(f"Which {group} had the highest attendance?").run()
-            _, clarification = ui.session_state["query_result"]
-            assert clarification["outcome"] == "unavailable"
-            assert "Please ask again with a date range" in clarification["answer"]
-            ui.chat_input[0].set_value(f"Which {group} had the highest attendance for 9–13 March 2026?").run()
+            if group == "employee":
+                assert any("Which date range should I use?" in item.value for item in ui.text)
+                ui.chat_input[0].set_value("9–13 March 2026").run()
+            else:
+                _, clarification = ui.session_state["query_result"]
+                assert clarification["outcome"] == "unavailable"
+                assert "Please ask again with a date range" in clarification["answer"]
+                ui.chat_input[0].set_value("Which department had the highest attendance for 9–13 March 2026?").run()
             _, ranking = ui.session_state["query_result"]
             assert ranking["outcome"] == "answered"
             assert ranking["retrieval_mode"] == "structured"

@@ -189,6 +189,27 @@ when the generation provider is disabled or unavailable.
 
 Ingestion reads CSV, Excel, Word, text PDF, and the scanned reception image. The OCR parser supports the bundled reception register layout. Uncertain fields require review before the row can support a query. Ingestion runs synchronously and records job state. Repeating a checksum in its original scope reuses the canonical records, and a changed upload supersedes the previous version. Optional Ollama generation and the assessed feedback presentation policy are described below.
 
+## Attendance cutoff conversations
+
+Ask “Who has bad attendance?” and provide an explicit cutoff and date range,
+for example “Below 90% for 9-13 March 2026.” The chat keeps pending inputs in
+the current tenant and entity session. Python validates the cutoff and dates,
+calculates rates from authorized records, and cites the contributing rows.
+When the chatbot asks for a date range, “all dates” uses the full available
+range. With Groq enabled, follow-up phrases like “use everything we have on
+record” can also select that range. The backend resolves the dates from
+authorized records.
+
+Set `GROQ_API_KEY` in the private API environment to enable hosted
+`qwen/qwen3.8-27b` intent classification with Groq Structured Outputs. The backend sends only
+allowlisted attendance vocabulary and replaces other details with placeholders. It validates the
+original question locally and audits each classifier attempt and outcome without storing the question
+in the intent events. For the Docker demo, use its private
+`.env.docker-demo` file. The API authenticates the user before forwarding the
+question. The model receives the question and a classification prompt.
+The built-in classifier supports the documented examples when the key is
+absent or the cloud response is unavailable. No local model is required.
+
 ## Retrieval index upgrades
 
 The default embedder hashes tokens into vectors and approximates word overlap.

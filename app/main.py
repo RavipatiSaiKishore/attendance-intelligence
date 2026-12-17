@@ -94,6 +94,7 @@ def create_app(
         settings.attendance_database_url, timeout_seconds=settings.retrieval_metadata_timeout_seconds,
     )
     application.state.generation = generation
+    application.state.groq_api_key = settings.groq_api_key
     application.state.query_audit = audit_store or QueryAuditStore(application.state.store.engine)
     application.state.response_attestations = ResponseAttestations(settings)
     application.state.feedback_store = FeedbackStore(application.state.store)

@@ -12,6 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from app.api.deps import PROTECTED_RESPONSES, AuthorizedCall, require_context
 from app.audit.query import QueryExecutionFailure, run_audited_query
 from app.audit.store import AuditUnavailable
+from app.orchestration.chat_intent import GROQ_MODEL, ChatIntent, cloud_intent
 from app.orchestration.query import Citation, normalize_filter_date
 from app.orchestration.route import classify_route, retrieve
 from app.retrieval.contracts import RetrievalRequest, RetrievalScope
@@ -76,6 +77,37 @@ class QueryResponse(BaseModel):
 class QueryDependencyError(BaseModel):
     detail: str
     request_id: str
+
+
+@router.post("/query/intent", responses=PROTECTED_RESPONSES)
+def query_intent(
+    request: Request, body: QueryRequest, authorized: AuthorizedCall = Depends(require_context),
+    date_follow_up: bool = False,
+) -> dict[str, ChatIntent]:
+    on_date, entity_filter = _filters(body, authorized)
+    audit_request = RetrievalRequest(
+        request_id=authorized.request_id,
+        scope=RetrievalScope.model_validate(authorized.context.model_dump()),
+        permitted_entities=authorized.entity_ids,
+        question="",
+        route="none",
+        on_date=on_date,
+        entity_filter=entity_filter,
+    )
+    audit = request.app.state.query_audit
+    key = request.app.state.groq_api_key.get_secret_value()
+    details = {"kind": "intent_classification", "provider": "groq", "model": GROQ_MODEL,
+               "date_follow_up": date_follow_up}
+    try:
+        audit.append(audit_request, "start", details)
+        decision = cloud_intent(body.question, key, date_follow_up)
+        audit.append(audit_request, "terminal", {
+            **details, "operation": decision.operation, "outcome": decision.reason,
+        })
+    except AuditUnavailable:
+        _LOG.warning("intent_audit_unavailable request_id=%s", authorized.request_id)
+        return {"operation": "other"}
+    return {"operation": decision.operation}
 
 
 @router.post(

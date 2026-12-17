@@ -9,6 +9,8 @@ from uuid import UUID
 import httpx
 import streamlit as st
 
+from app.orchestration.chat_intent import clarification_prompt, combine_clarification, resolve_chat_question
+from app.orchestration.intent import classify_route
 
 ENTITIES = {
     "tenant_a": ("ENT-ENG", "ENT-FIN", "ENT-HR", "ENT-FAC", "ENT-REC"),
@@ -147,17 +149,52 @@ def attendance_chat(api, revision):
         with st.chat_message("user"):
             st.text(question)
         with st.chat_message("assistant"), st.spinner("Looking up attendance…"):
-            answer = json_result(api.request("POST", "/query", json={
-                **api.scope, "question": question, "filters": {"entity_id": api.scope["entity_id"]},
-            }))
+            def classify(text, date_follow_up):
+                result = json_result(api.request("POST", "/query/intent", json={
+                    **api.scope, "question": text, "filters": {"entity_id": api.scope["entity_id"]},
+                }, params={"date_follow_up": date_follow_up}))
+                return result.get("operation", "other") if result else "other"
+
+            pending = st.session_state.pop("intent_clarification", None)
+            interpreted = combine_clarification(pending[0], question) if pending else question
+            resolved, threshold_context, clarification = resolve_chat_question(
+                interpreted, st.session_state.get("threshold_context"), classify,
+            )
+            if not clarification and classify_route(resolved) == "none":
+                original, attempts = pending or (question, 0)
+                if interpreted != question and interpreted != original:
+                    attempts = min(attempts, 1)
+                if attempts < 2:
+                    context_question = interpreted if interpreted != question else original
+                    st.session_state["intent_clarification"] = (context_question, attempts + 1)
+                    clarification = clarification_prompt(context_question, attempts + 1)
+                else:
+                    clarification = "I still need a specific attendance request to look up the records. Please start with the result you want and any date range."
+            if clarification:
+                if clarification == "Which would you like to see, highest or lowest attendance?":
+                    st.session_state["intent_clarification"] = (interpreted, 1)
+                st.session_state["threshold_context"] = threshold_context
+                answer = {"answer": clarification, "outcome": "needs_clarification"}
+                st.session_state.pop("query_result", None)
+            else:
+                answer = json_result(api.request("POST", "/query", json={
+                    **api.scope, "question": resolved, "filters": {"entity_id": api.scope["entity_id"]},
+                }))
+                if answer and answer.get("outcome") == "answered":
+                    st.session_state["threshold_context"] = threshold_context
+                elif threshold_context is None:
+                    st.session_state.pop("threshold_context", None)
+                if answer is not None:
+                    st.session_state["query_result"] = (resolved, answer)
             if answer is not None:
                 history.append((question, answer))
-                st.session_state["query_result"] = (question, answer)
                 show_answer(answer)
 
 
 def show_answer(answer):
     st.text(answer.get("answer", ""))
+    if answer.get("outcome") == "needs_clarification":
+        return
     if citations := answer.get("citations"):
         st.markdown("**Source evidence**")
         st.dataframe(citations, hide_index=True)
@@ -293,7 +330,8 @@ def main():
     if st.session_state.get("identity") != identity:
         st.session_state["identity"] = identity
         st.session_state["revision"] = st.session_state.get("revision", 0) + 1
-        for field in ("upload_results", "chat_history", "query_result", "export_result"):
+        for field in ("upload_results", "chat_history", "query_result", "export_result", "threshold_context",
+                      "intent_clarification"):
             st.session_state.pop(field, None)
     revision = st.session_state["revision"]
     api = AttendanceAPI(key, scope)

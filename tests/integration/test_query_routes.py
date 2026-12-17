@@ -16,6 +16,7 @@ from app.auth.keys import build_registry
 from app.domain.models import AttendanceRecord, RequestContext
 from app.ingestion.ingest import ingest_file
 from app.main import create_app
+from app.orchestration.chat_intent import ChatIntent, resolve_chat_question
 from app.orchestration.route import UNSUPPORTED_QUESTION, answer_document, answer_hybrid, classify_route, retrieve
 from app.retrieval.confidence import CONFIDENCE, LIMITED_EVIDENCE
 from app.retrieval import limits
@@ -73,6 +74,332 @@ def test_classifier_does_not_read_a_store_or_qdrant() -> None:
     imports = {node.module for node in ast.walk(tree) if isinstance(node, ast.ImportFrom)}
     imports.update(alias.name for node in ast.walk(tree) if isinstance(node, ast.Import) for alias in node.names)
     assert imports == {"re", "typing", "app.domain.models"}
+
+
+def test_threshold_chat_follow_up_returns_scoped_citations() -> None:
+    def classify(question: str, date_follow_up: bool) -> ChatIntent:
+        return "all_available_dates" if date_follow_up and question == "Use everything we have on record." else "other"
+
+    _, pending, message = resolve_chat_question("Who has low attendance?", None, classify)
+    assert message == "What attendance cutoff and date range should I use?"
+    _, pending, message = resolve_chat_question("Below 90%", pending, classify)
+    assert message == 'Which date range should I use? You can also say "all dates".'
+    question, pending, message = resolve_chat_question("9-13 March 2026", pending, classify)
+    assert pending.cutoff == "90" and message is None
+
+    store, index, cache = _loaded()
+    api = TestClient(create_app(
+        store=store, registry=build_registry(PHASE5_KEY_A, PHASE5_KEY_B),
+        vector_index=index, search_cache=cache,
+    ))
+    response = api.post("/query", headers={"X-API-Key": PHASE5_KEY_A}, json={
+        **_scope(), "question": question, "filters": {"entity_id": "ENT-ENG"},
+    })
+    assert response.status_code == 200
+    result = response.json()
+    assert result["outcome"] == "answered"
+    assert "Priya Nair" in result["answer"] and "Arun Mehta" in result["answer"]
+    assert "80.00%" in result["answer"]
+    assert len(result["citations"]) == 10
+    assert {Path(citation["source_file"]).name for citation in result["citations"]} == {ENGINEERING.name}
+
+    for reply in ("all dates", "lowest date to highest date", "Use everything we have on record."):
+        _, pending, _ = resolve_chat_question(
+            "Name the employees who have attendance less than 90 percentage.", None, classify,
+        )
+        bounds, still_pending, message = resolve_chat_question(
+            "In Engineering department what is the lowest date and what is the highest date?", pending, classify,
+        )
+        assert still_pending == pending and message is None
+        coverage = api.post("/query", headers={"X-API-Key": PHASE5_KEY_A}, json={
+            **_scope(), "question": bounds, "filters": {"entity_id": "ENT-ENG"},
+        }).json()
+        assert coverage["answer"] == "Earliest attendance date: 2026-03-09. Latest attendance date: 2026-03-13."
+        assert coverage["citations"]
+        question, pending, message = resolve_chat_question(reply, still_pending, classify)
+        assert pending.cutoff == "90" and message is None
+        answer = api.post("/query", headers={"X-API-Key": PHASE5_KEY_A}, json={
+            **_scope(), "question": question, "filters": {"entity_id": "ENT-ENG"},
+        }).json()
+        assert answer["answer"] == result["answer"] and answer["citations"] == result["citations"]
+
+
+def test_bad_attendance_uses_only_the_selected_entity_department_and_dates() -> None:
+    store, index, cache = _loaded()
+    finance = ROOT / "sample_data" / "xlsx" / "tenant_a_finance_week.xlsx"
+    ingest_file(store, finance, _context(), root=ROOT)
+    api = TestClient(create_app(
+        store=store, registry=build_registry(PHASE5_KEY_A, PHASE5_KEY_B),
+        vector_index=index, search_cache=cache,
+    ))
+    base = "share with me the employees who have bad attendance"
+    def classify(*_):
+        return "other"
+
+    for suffix, prompt in (
+        (".", "What attendance cutoff and date range should I use?"),
+        (" in engineering department", "What attendance cutoff and date range should I use?"),
+        (" in engineering department form 9-13 March 2026", "What attendance cutoff should I use?"),
+    ):
+        incomplete = base + suffix
+        _, context, clarification = resolve_chat_question(incomplete, None, classify)
+        assert clarification == prompt and context.cutoff is None
+        raw = api.post("/query", headers={"X-API-Key": PHASE5_KEY_A}, json={
+            **_scope(), "question": incomplete, "filters": {"entity_id": "ENT-ENG"},
+        }).json()
+        assert raw["outcome"] == "unavailable" and not raw["citations"]
+
+    for suffix, expected in (
+        (" for all dates", {"E001", "E002", "E004"}),
+        (" in engineering department for all dates", {"E001", "E002"}),
+        (" in engineering department form 9-13 March 2026", {"E001", "E002"}),
+        (" in engineering department on 12 March 2026", {"E001"}),
+        (" in engineering department on 9 March 2026", set()),
+        (" in sales department for all dates", None),
+        (" not in engineering department for all dates", None),
+    ):
+        question, _, clarification = resolve_chat_question(base + " below 90%" + suffix, None, classify)
+        assert clarification is None
+        response = api.post("/query", headers={"X-API-Key": PHASE5_KEY_A}, json={
+            **_scope(), "question": question, "filters": {"entity_id": "ENT-ENG"},
+        })
+        assert response.status_code == 200
+        result = response.json()
+        if expected is None:
+            assert result["outcome"] == "unavailable" and not result["citations"]
+            continue
+        assert result["outcome"] == "answered" and "below 90%" in result["answer"]
+        if expected:
+            assert {item["employee_id"] for item in result["citations"]} == expected
+        else:
+            assert result["answer"].startswith("No employees")
+            assert {item["attendance_date"] for item in result["citations"]} == {"2026-03-09"}
+
+    _, context, _ = resolve_chat_question(base + " in engineering department", None, classify)
+    _, context, clarification = resolve_chat_question("below 85% and 9-10 March 2026", context, classify)
+    assert clarification is None and context.cutoff == "85"
+    assert context.window == ("2026-03-09", "2026-03-10") and context.department == "engineering"
+
+    _, context, _ = resolve_chat_question(base + " in engineering department", None, classify)
+    _, retained, clarification = resolve_chat_question("above 80% and below 90% for 9-13 march 2026", context, classify)
+    assert clarification and retained == context
+    for reply, cutoff in (
+        ("100% and 9 march 2026 - 13 march 2026", "100"),
+        ("80% and 9 march 2026 - 13 march 2026", "80"),
+        ("100% and 9-13 march 2026", "100"),
+    ):
+        question, context, clarification = resolve_chat_question(reply, context, classify)
+        assert clarification is None and context.cutoff == cutoff
+        assert context.window == ("2026-03-09", "2026-03-13") and context.department == "engineering"
+        result = api.post("/query", headers={"X-API-Key": PHASE5_KEY_A}, json={
+            **_scope(), "question": question, "filters": {"entity_id": "ENT-ENG"},
+        }).json()
+        assert result["outcome"] == "answered" and f"below {cutoff}%" in result["answer"]
+        assert {item["employee_id"] for item in result["citations"]} == {"E001", "E002"}
+
+    for department in ("", " in engineering department"):
+        _, context, _ = resolve_chat_question(base + department, None, classify)
+        _, context, _ = resolve_chat_question("below 90 %", context, classify)
+        for reply, start, end in (
+            ("9 March 2026", "2026-03-09", "2026-03-09"),
+            ("9-10 March 2026", "2026-03-09", "2026-03-10"),
+            ("Change the date range to 12–13 March 2026", "2026-03-12", "2026-03-13"),
+        ):
+            question, context, clarification = resolve_chat_question(reply, context, classify)
+            assert context.cutoff == "90" and context.window == (start, end) and clarification is None
+            result = api.post("/query", headers={"X-API-Key": PHASE5_KEY_A}, json={
+                **_scope(), "question": question, "filters": {"entity_id": "ENT-ENG"},
+            }).json()
+            assert result["outcome"] == "answered" and "below 90%" in result["answer"]
+            assert all(start <= item["attendance_date"] <= end for item in result["citations"])
+            if department:
+                assert {item["employee_id"] for item in result["citations"]} <= {"E001", "E002"}
+        _, context, _ = resolve_chat_question("Who was present on 12 March 2026?", context, classify)
+        assert context is None
+
+
+def test_finance_attendance_rankings_and_cutoffs() -> None:
+    store, index, cache = _loaded()
+    ingest_file(
+        store, ROOT / "sample_data" / "xlsx" / "tenant_a_finance_week_2.xlsx", _context(), root=ROOT,
+    )
+    api = TestClient(create_app(
+        store=store, registry=build_registry(PHASE5_KEY_A, PHASE5_KEY_B),
+        vector_index=index, search_cache=cache,
+    ))
+    for label, reply, names in (
+        ("highest", "all dates", ("Anika Rao", "Vikram Sethi")),
+        ("lowest", "all dates", ("Isha Das", "Neel Mehta")),
+        ("good", "100% and all dates", ("Anika Rao", "Vikram Sethi")),
+        ("bad", "below 50% and all dates", ("Isha Das", "Neel Mehta")),
+    ):
+        _, context, prompt = resolve_chat_question(
+            f"Which employees had {label} attendance in Finance department?", None, lambda *_: "other",
+        )
+        assert prompt and ("cutoff" in prompt.lower() or "minimum" in prompt.lower()) == (label in {"good", "bad"})
+        question, _, prompt = resolve_chat_question(reply, context, lambda *_: "other")
+        assert prompt is None
+        result = api.post("/query", headers={"X-API-Key": PHASE5_KEY_A}, json={
+            **_scope(), "question": question, "filters": {"entity_id": "ENT-ENG"},
+        }).json()
+        assert result["outcome"] == "answered" and all(name in result["answer"] for name in names)
+        assert len(result["citations"]) == 40
+
+    for wording, operator, expected in (
+        ("more than 95 percentage", "above", {"E201", "E202"}),
+        ("above 95%", "above", {"E201", "E202"}),
+        ("at or above 95%", "at or above", {"E201", "E202", "E203"}),
+        ("at 95 percentage", "at exactly", {"E203"}),
+        ("exactly 95%", "at exactly", {"E203"}),
+        ("below 95%", "below", {"E204", "E205", "E206", "E207", "E208", "E209", "E210"}),
+    ):
+        _, context, prompt = resolve_chat_question(
+            f"Name employees with attendance {wording} in Finance department.", None, lambda *_: "other",
+        )
+        assert prompt.startswith("Which date range")
+        question, _, prompt = resolve_chat_question("all dates", context, lambda *_: "other")
+        assert prompt is None
+        response = api.post("/query", headers={"X-API-Key": PHASE5_KEY_A}, json={
+            **_scope(), "question": question, "filters": {"entity_id": "ENT-ENG"},
+        }).json()
+        assert response["outcome"] == "answered" and f"{operator} 95%" in response["answer"]
+        assert {row["employee_id"] for row in response["citations"]} == expected
+
+    question, _, prompt = resolve_chat_question(
+        "name the employees who have attendance at 50 percentage. for 11-17 march 2026",
+        None, lambda *_: "other",
+    )
+    assert prompt is None
+    assert question == "Which employees had attendance exactly 50% for 2026-03-11 to 2026-03-17?"
+    for operator, matches in (("at", True), ("above", False), ("below", True)):
+        result = api.post("/query", headers={"X-API-Key": PHASE5_KEY_A}, json={
+            **_scope(),
+            "question": f"Which employees had attendance {operator} 66.67% from 16-18 March 2026?",
+            "filters": {"entity_id": "ENT-ENG"},
+        }).json()
+        assert result["outcome"] == "answered"
+        assert ("Nisha Kapoor" in result["answer"]) is matches
+        assert any(row["employee_id"] == "E205" for row in result["citations"]) is matches
+
+    _, context, _ = resolve_chat_question("Who had bad attendance?", None, lambda *_: "other")
+    _, context, prompt = resolve_chat_question("below 50% and 30 February 2026", context, lambda *_: "other")
+    assert prompt and context.cutoff == "50"
+    question, _, prompt = resolve_chat_question("all dates", context, lambda *_: "other")
+    assert prompt is None and "below 50%" in question
+
+    question, _, prompt = resolve_chat_question(
+        "Who had good attendance below 50% for all dates?", None, lambda *_: "other",
+    )
+    assert prompt is None and "below 50%" in question
+
+
+def test_status_lookup_accepts_full_period_single_day_and_ranges() -> None:
+    store, index, cache = _loaded()
+    ingest_file(
+        store, ROOT / "sample_data/xlsx/tenant_a_finance_week_2.xlsx", _context(), root=ROOT,
+    )
+    ingest_file(
+        store, ROOT / "sample_data/pdf/tenant_a_facilities_week.pdf", _context(), root=ROOT,
+    )
+    api = TestClient(create_app(
+        store=store, registry=build_registry(PHASE5_KEY_A, PHASE5_KEY_B),
+        vector_index=index, search_cache=cache,
+    ))
+    for raw in (
+        "Who was working from home?",
+        "Which employee is working from home on 18 March 2026?",
+        "Who worked from home from 9 March 2026 to 20 March 2026?",
+        "Who was WFH from 16-20 March 2026?",
+        "Who telecommuted on 18 March 2026?",
+    ):
+        question, _, clarification = resolve_chat_question(raw, None, lambda *_: "work_from_home")
+        assert clarification is None
+        result = api.post("/query", headers={"X-API-Key": PHASE5_KEY_A}, json={
+            **_scope(), "question": question, "filters": {"entity_id": "ENT-ENG"},
+        }).json()
+        assert result["outcome"] == "answered", (question, result)
+        assert "Nisha Kapoor (E205)" in result["answer"]
+        assert any(row["source_page_or_row"] == "Attendance!row 26" for row in result["citations"])
+        if "on 18" in raw:
+            assert {row["attendance_date"] for row in result["citations"]} == {"2026-03-18"}
+    missing = api.post("/query", headers={"X-API-Key": PHASE5_KEY_A}, json={
+        **_scope(), "question": "Who was working from home on 18 March 2025?",
+        "filters": {"entity_id": "ENT-ENG"},
+    }).json()
+    assert missing["outcome"] == "unavailable" and not missing["citations"]
+
+    for question in (
+        "Who was present on 17 March 2026?",
+        "How many employees were present on 17 March 2026?",
+    ):
+        result = api.post("/query", headers={"X-API-Key": PHASE5_KEY_A}, json={
+            **_scope(), "question": question, "filters": {"entity_id": "ENT-ENG"},
+        }).json()
+        assert result["outcome"] == "answered"
+        assert any(row["employee_id"] == "E206" and row["source_page_or_row"] == "Attendance!row 17"
+                   for row in result["citations"])
+        if question.startswith("Who"):
+            assert result["present_employee_ids"] == ["E201", "E202", "E203", "E204", "E206", "E207", "E208"]
+            assert "Amir Joshi (Finance) (WFH)" in result["answer"]
+        else:
+            assert result["answer"] == "Present on 2026-03-17: 7 employees."
+
+    for wording in ("absent", "on leave", "absent or on leave"):
+        result = api.post("/query", headers={"X-API-Key": PHASE5_KEY_A}, json={
+            **_scope(), "question": f"Who was {wording} on 17 March 2026?",
+            "filters": {"entity_id": "ENT-ENG"},
+        }).json()
+        assert result["outcome"] == "answered"
+        assert "Isha Das (E209): 2026-03-17 (On leave)" in result["answer"]
+        assert "Nisha Kapoor (E205): 2026-03-17 (Absent)" in result["answer"]
+        assert {(row["employee_id"], row["source_page_or_row"]) for row in result["citations"]} == {
+            ("E205", "Attendance!row 16"), ("E209", "Attendance!row 20"), ("E210", "Attendance!row 21"),
+        }
+
+    for wording in ("absent", "on leave", "on holiday"):
+        result = api.post("/query", headers={"X-API-Key": PHASE5_KEY_A}, json={
+            **_scope(), "question": f"Who was {wording} on 11 March 2026?",
+            "filters": {"entity_id": "ENT-ENG"},
+        }).json()
+        assert result["outcome"] == "answered"
+        assert "Dev Patel (E006): 2026-03-11 (Holiday)" in result["answer"]
+        assert {(row["employee_id"], row["source_page_or_row"]) for row in result["citations"]} == {
+            ("E006", "page 1, table row 4"),
+        }
+
+
+def test_unclear_high_attendance_can_be_refined_without_repeating_scope() -> None:
+    from app.orchestration.chat_intent import clarification_prompt, combine_clarification
+
+    original = "Who had high attendance in Engineering department on 12 March 2026?"
+    assert "highest attendance" in clarification_prompt(original, 1)
+    for reply, operator in (("highest", "highest attendance"), ("90%", "at least 90%")):
+        combined = combine_clarification(original, reply)
+        question, context, prompt = resolve_chat_question(combined, None, lambda *_: "other")
+        assert prompt is None and operator in question
+        assert context.department == "Engineering" and context.window == ("2026-03-12", "2026-03-12")
+
+
+def test_vague_attendance_collects_date_and_comparison_across_replies() -> None:
+    from app.orchestration.chat_intent import clarification_prompt, combine_clarification
+
+    classify = lambda *_: "other"
+    pending = combine_clarification("Show me attendance in Finance department", "12 March 2026")
+    pending = combine_clarification(pending, "90%")
+    question, context, prompt = resolve_chat_question(pending, None, classify)
+    assert context is None and prompt is None
+    assert "below, above" in clarification_prompt(question, 2)
+    question, context, prompt = resolve_chat_question(combine_clarification(question, "above"), None, classify)
+    assert prompt is None
+    assert question == "Which employees had attendance above 90% in Finance department on 2026-03-12?"
+    assert context.cutoff == "90"
+
+    ranking = combine_clarification(
+        "Which employees had the highest and lowest attendance in Finance department on 12 March 2026?",
+        "lowest",
+    )
+    question, _, prompt = resolve_chat_question(ranking, None, classify)
+    assert prompt is None and question == "Which employee had the lowest attendance in Finance department on 2026-03-12?"
 
 
 def test_source_question_returns_the_engineering_chunk_and_hides_the_other_tenant() -> None:
