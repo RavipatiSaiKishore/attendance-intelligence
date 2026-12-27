@@ -20,6 +20,11 @@ _TEMPLATES = {
         'If any required claim lacks evidence, return {"outcome":"abstain","claims":[]}.'
     ),
 }
+_TEMPLATES["attendance-v2"] = _TEMPLATES[DEFAULT_PROMPT_VERSION] + (
+    " Subject values may be opaque per-request aliases. Copy aliases exactly. "
+    "Cover every supplied evidence row, using separate claims for different facts. "
+    "Do not infer subject names or identities."
+)
 
 
 def system_template(version: str) -> str:

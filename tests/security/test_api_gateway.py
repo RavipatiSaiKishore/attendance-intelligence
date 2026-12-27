@@ -41,16 +41,18 @@ def test_intent_provider_gets_only_task_words_and_leaves_scoped_audit(monkeypatc
     api.app.state.groq_api_key = SecretStr("test-groq-key")
     sent = []
 
-    def post(_client, url, **kwargs):
-        sent.append(kwargs["json"]["messages"][-1]["content"])
+    def respond(outbound):
+        sent.append(json.loads(outbound.content)["messages"][-1]["content"])
         if len(sent) == 2:
             raise httpx.ReadTimeout("simulated timeout")
         return httpx.Response(
-            200, request=httpx.Request("POST", url),
-            json={"choices": [{"message": {"content": '{"operation":"work_from_home"}'}}]},
+            200, json={"choices": [{"finish_reason": "stop", "message": {
+                "role": "assistant", "content": '{"operation":"work_from_home"}'}}],
+                "usage": {"prompt_tokens": 22, "completion_tokens": 5}},
         )
 
-    monkeypatch.setattr(httpx.Client, "post", post)
+    original_client = httpx.Client
+    monkeypatch.setattr(httpx, "Client", lambda **kwargs: original_client(transport=httpx.MockTransport(respond), **kwargs))
     body = {**scope(), "question": "Did Priya Nair telecommute on 18 March 2026? E002 priya@example.test"}
     headers = {"X-API-Key": TENANT_A_KEY}
     assert api.request("POST", "/query/intent", json={**body, "tenant_id": "tenant_b"}, headers=headers).status_code == 403
@@ -65,6 +67,9 @@ def test_intent_provider_gets_only_task_words_and_leaves_scoped_audit(monkeypatc
         assert [event.event_type for event in events] == ["start", "terminal"]
         assert events[-1].payload["outcome"] == outcome
         assert events[-1].payload["operation"] == operation
+        assert events[-1].payload["operational"]["counts"]["groq_hint_http_attempts"] == 1
+        if outcome == "classified":
+            assert events[-1].payload["operational"]["token_usage"]["groq_hint_prompt_tokens"] == 22
         assert "priya" not in str(events).lower()
 
 
@@ -520,3 +525,34 @@ def _tenant_a() -> RequestContext:
         role="hr_admin",
         classification="internal",
     )
+
+
+def test_upload_size_and_unsafe_filename_are_rejected_before_indexing(monkeypatch):
+    api, store = client()
+    monkeypatch.setattr("app.api.routes.ingest.MAX_UPLOAD_BYTES", 20)
+    response = api.post("/ingest", headers={"X-API-Key": TENANT_A_KEY}, data=scope(),
+                        files={"file": ("sample.csv", ENGINEERING.read_bytes(), "text/csv")})
+    assert response.status_code == 413
+    assert response.json()["detail"] == "attendance_upload_too_large"
+    response = api.post("/ingest", headers={"X-API-Key": TENANT_A_KEY}, data=scope(),
+                        files={"file": ("CON.csv", b"test", "text/csv")})
+    assert response.status_code == 400
+    assert store.count_records(RequestContext(**scope())) == 0
+    api.close()
+
+
+def test_ocr_resource_failure_has_retryable_job_and_no_partial_evidence(monkeypatch):
+    api, store = client()
+    def fail(_):
+        raise MemoryError("private internal allocation error")
+    monkeypatch.setattr("app.ingestion.ocr.scan._read", fail)
+    path = ROOT / "sample_data/images/tenant_a_reception_12mar2026.png"
+    with path.open("rb") as source:
+        response = api.post("/ingest", headers={"X-API-Key": TENANT_A_KEY}, data=scope(),
+                            files={"file": (path.name, source, "image/png")})
+    assert response.status_code == 503 and "private internal" not in response.text
+    job_id = response.json()["job_id"]
+    status = api.get(f"/ingest/{job_id}", headers={**scope(), "X-API-Key": TENANT_A_KEY})
+    assert status.status_code == 200 and status.json()["status"] == "failed"
+    assert store.count_records(RequestContext(**scope())) == 0
+    api.close()

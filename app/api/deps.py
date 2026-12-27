@@ -40,20 +40,20 @@ async def require_context(
     request: Request,
     api_key: Annotated[str | None, Security(API_KEY_HEADER)] = None,
 ) -> AuthorizedCall:
+    registry: KeyRegistry = request.app.state.registry
+    caller = registry.authenticate(api_key)
+    if caller is None:
+        raise HTTPException(status_code=401, detail="missing_key" if not api_key or not api_key.strip() else "unknown_key")
     fields = {"api_key": api_key}
     form_values = await _form_values(request)
     body_values = await _json_values(request)
     for name in SCOPE_FIELDS:
         fields[name] = _pick(form_values.get(name), _text(body_values.get(name)), request.headers.get(name))
-    registry: KeyRegistry = request.app.state.registry
     try:
         context = build_request_context(registry, fields)
     except AccessDenied as denied:
         status_code = 401 if denied.reason in UNAUTHORIZED else 403
         raise HTTPException(status_code=status_code, detail=denied.reason) from denied
-    caller = registry.authenticate(fields["api_key"])
-    if caller is None:
-        raise HTTPException(status_code=401, detail="unknown_key")
     return AuthorizedCall(
         context=context,
         key_id=caller.key_id,

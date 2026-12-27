@@ -1,5 +1,7 @@
 # Assessment submission walkthrough
 
+For the current hosted RAG and chatbot verification, see the [final assessment acceptance review](final-assessment-acceptance.md). The rehearsal below records the earlier submission baseline.
+
 This is the recorded Phase 4 rehearsal for the supplied *AI Assignment Document.docx*. It covers the acceptance scenarios in section 7 and the submission checklist in sections 8 and 10.
 
 ## Run from the submitted sources

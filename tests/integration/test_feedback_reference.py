@@ -729,3 +729,22 @@ def test_activation_rechecks_reference_expiry_after_source_validation(feedback_a
     with store._session() as session:
         for table in (FeedbackVersionRow, FeedbackActiveRow, FeedbackActivationRow):
             assert session.scalar(select(func.count()).select_from(table)) == 0
+
+
+def test_generated_feedback_reference_keeps_scope_and_citations(feedback_api):
+    _, store = feedback_api
+    with TestClient(create_app(store=store, registry=REGISTRY, generation_provider=DeterministicProvider())) as api:
+        body = submission(api)
+        caller = REGISTRY.authenticate(KEY_A["X-API-Key"])
+        terminal = api.app.state.query_audit.read(body["query_request_id"], RequestContext(**SCOPE), caller.entity_ids)[-1]
+        assert terminal.payload["rendering"] == "generated"
+        assert terminal.payload["validation_reason"] == "accepted"
+        assert terminal.payload["response_attestation"]["key_id"] == "first"
+        assert terminal.payload["public_source_count"] == 1
+        activated = api.post("/feedback", headers=KEY_A, json=body)
+        assert activated.status_code == 200, activated.text
+        repeat = api.post("/query", headers=KEY_A, json={**SCOPE, "question": QUESTION})
+        assert repeat.json()["citations"] == body["original_response"]["citations"]
+        assert _query_feedback_audit(api, repeat)["status"] == "applied"
+        wrong_scope = {**body, "tenant_id": "tenant_b", "entity_id": "ENT-SALES"}
+        assert api.post("/feedback", headers=KEY_B, json=wrong_scope).json()["detail"] == "feedback_reference_not_found"

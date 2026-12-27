@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Collection
 from dataclasses import dataclass, replace
+import re
 from time import perf_counter
 from typing import Literal
 
@@ -19,6 +20,7 @@ from app.retrieval.confidence import (
     CONFIDENCE, CONFLICTING_EVIDENCE, DOCUMENT_CONFLICT, LIMITED_EVIDENCE, LIMITED_SEARCH, STRUCTURED_CONFLICT,
 )
 from app.retrieval.limits import MAX_PUBLIC_AUDIT_SOURCES
+from app.retrieval import telemetry
 from app.retrieval.contracts import (
     DocumentCoverage,
     EvidenceOutcome,
@@ -93,9 +95,15 @@ def answer_document(
         try:
             candidates, targets, degraded = _collect(
                 store, cache, index, context, entities, prepared, revision,
+                exact_status=classify_route(question) != "hybrid",
             )
-            selection = assess_document(store, context, entities, prepared, candidates, targets)
+            telemetry.count("candidates", len({candidate.chunk.id for candidate in candidates}))
+            selection = assess_document(store, context, entities, prepared, candidates, targets,
+                                        complete_status_roster=classify_route(question) != "hybrid")
             reason = selection.reason
+            if degraded and reason in {"no_document_evidence", "insufficient_relevance", "incomplete_coverage"}:
+                reason = degraded
+            telemetry.count("selected_candidates", len(selection.candidates))
             if reason is None:
                 packing_started = perf_counter()
                 chunks = tuple(candidate.chunk for candidate in selection.candidates)
@@ -122,6 +130,10 @@ def answer_document(
                 packing_ms += _elapsed_ms(packing_started)
                 if not pack.entries:
                     reason = "evidence_budget"
+                elif (statuses or fields or targets or re.search(r"\b(?:all|every)\b", prepared.text, re.I)) and (
+                    {source_key(entry) for entry in entries} - {source_key(entry) for entry in pack.entries}
+                ):
+                    reason = "evidence_budget"
                 else:
                     chosen = {entry.chunk_id for entry in pack.entries}
                     linked = [chunk for chunk in chunks if chunk.id in chosen and chunk.document_version is not None]
@@ -143,15 +155,16 @@ def answer_document(
     if reason is not None:
         return replace(_document_failure(reason), packing_ms=packing_ms)
     citations = unique_citations([packed_citation(entry) for entry in pack.entries])
-    if clock_fields := tuple(
+    if displayed_fields := tuple(
         (field, label) for field, label in (
             ("check_in", "Check-in"), ("check_out", "Check-out"), ("total_hours", "Total hours"),
-        ) if field in coverage.fields
+            ("status", "Status"), ("employee_name", "Employee name"), ("department", "Department"),
+        ) if field in coverage.fields or (field == "status" and coverage.statuses and coverage.fields)
     ):
         lines = []
         for entry in pack.entries:
             facts = ", ".join(
-                f"{label} {value}" for field, label in clock_fields
+                f"{label} {value.replace('_', ' ') if field == 'status' else value}" for field, label in displayed_fields
                 if (value := getattr(entry, field)) is not None
             )
             if facts:
@@ -159,6 +172,12 @@ def answer_document(
                     f"{entry.attendance_date} {entry.employee_id or '[redacted]'}: {facts}. "
                     f"Source: {entry.source_file} {entry.source_page_or_row}"
                 )
+    elif coverage.statuses:
+        lines = [
+            f"{entry.attendance_date} {entry.employee_name or entry.employee_id} ({entry.employee_id}): "
+            f"{(entry.status or '').replace('_', ' ')}. Source: {entry.source_file} {entry.source_page_or_row}"
+            for entry in pack.entries
+        ]
     else:
         lines = [
             " ".join(part for part in (
@@ -171,6 +190,12 @@ def answer_document(
         if item.chunk.id in chosen and "keyword" in item.sources
     }
     confidence = selection.confidence
+    partial = classify_route(question) == "document" and (
+        not selection.complete or {source_key(entry) for entry in entries} - {source_key(entry) for entry in pack.entries}
+    )
+    if partial:
+        lines.append("Showing selected matching records. Narrow the question for complete evidence.")
+        confidence = min(confidence, CONFIDENCE["limited"])
     if degraded or not set(targets).issubset(packed_exact):
         confidence = min(confidence, CONFIDENCE["limited"])
     if confidence == CONFIDENCE["limited"]:
@@ -180,7 +205,7 @@ def answer_document(
         answer="\n".join(lines),
         citations=citations,
         confidence=confidence,
-        reason=degraded,
+        reason="partial_evidence" if partial else degraded,
         chunks=tuple(chunk for chunk in chunks if chunk.id in chosen),
         evidence_pack=pack,
         document_coverage=replace(coverage, citation_ids=tuple(entry.citation_id for entry in pack.entries)),
@@ -197,6 +222,7 @@ def _collect(
     entities: Collection[str],
     question: SearchQuestion,
     revision: str,
+    *, exact_status: bool = True,
 ) -> tuple[list[Candidate], tuple[str, ...], Reason | None]:
     targets = {employee_id: employee_id for employee_id in question.ids}
     for name in question.names:
@@ -206,6 +232,12 @@ def _collect(
         if not resolved:
             raise RewriteFailure("unresolved_employee")
         targets.setdefault(resolved[0], name)
+
+    if len(entities) > 1:
+        for employee_id in targets:
+            matches = store.scoped_employee_entities(context, entities, employee_id, question.window)
+            if len(matches) > 1:
+                raise RewriteFailure("ambiguous_employee")
 
     candidates = []
     keyword_unavailable = False
@@ -222,17 +254,28 @@ def _collect(
             raise RewriteFailure("unresolved_employee")
         candidates.extend(Candidate(chunk, ("keyword",)) for chunk in chunks)
 
+    _, statuses, _ = question_requirements(question, tuple(targets))
+    if statuses and exact_status:
+        canonical = {"work_from_home" if status == "workfromhome" else status for status in statuses}
+        exact = store.matching_status_chunks(context, entities, canonical, question.window, tuple(targets),
+                                             limit=MAX_PUBLIC_AUDIT_SOURCES + 1)
+        if len(exact) > MAX_PUBLIC_AUDIT_SOURCES:
+            raise RewriteFailure("evidence_budget")
+        candidates.extend(Candidate(chunk, ("keyword",)) for chunk in exact)
+
     try:
         vector = cached_vector_search(
             cache, index, store, context, entities, question.text,
             window=question.window, employee_ids=tuple(targets), revision=revision,
         )
-    except IndexFailure:
+    except IndexFailure as exc:
+        telemetry.outcome("vector", exc.reason if exc.reason in {"semantic index not ready", "semantic corpus changed", "embedding collection schema mismatch", "dated index not ready", "vector store unavailable", "vector request budget exhausted"} else "embedding_or_index_failure")
         if not candidates:
             raise
         if keyword_unavailable:
             raise KeywordUnavailable("Neither search path verified every requested employee.") from None
         return candidates, tuple(targets), "document_search_unavailable"
+    telemetry.outcome("vector", "succeeded")
     candidates.extend(Candidate(chunk, ("vector",), rank) for rank, chunk in enumerate(vector))
     if keyword_unavailable and not vector:
         raise KeywordUnavailable("Keyword search timed out.") from None
@@ -418,7 +461,7 @@ def _answer_hybrid_once(
                 f"{STRUCTURED_CONFLICT}\n{evidence.answer}"
                 if rows.reason == "conflicting_evidence" else
                 f"{_AGGREGATE_OMITTED}\n{evidence.answer}" if structured_intent(question_tokens(question))
-                in {"count_present", "average", "highest_department", "highest_employee", "lowest"} else evidence.answer
+                in {"count_present", "count_status", "total_hours", "average", "highest_department", "highest_employee", "lowest"} else evidence.answer
             ),
             citations=list(evidence.citations),
             confidence=evidence.confidence,
@@ -451,7 +494,7 @@ def _from_rows(
             notice = DOCUMENT_CONFLICT if evidence.reason == "conflicting_evidence" else _DOCUMENT_OMITTED
             answer = f"{answer}\n{notice}"
         elif rows.outcome == "unavailable" and rows.reason != "conflicting_evidence":
-            if evidence.reason in {"ambiguous_employee", "conflicting_evidence"}:
+            if evidence.reason in {"ambiguous_employee", "conflicting_evidence", "document_search_unavailable", "keyword_unavailable", "metadata_unavailable"}:
                 answer = evidence.answer
     return HybridAnswer(
         outcome=rows.outcome,
@@ -474,14 +517,17 @@ def _from_rows(
 
 def _document_failure(reason: Reason) -> DocumentAnswer:
     message = {
-        "ambiguous_employee": "More than one employee matches that name. Provide an employee ID.",
+        "ambiguous_employee": "More than one employee matches that name or ID. Select an entity or provide a unique employee ID.",
+        "missing_employee": "Which employee's attendance evidence should I look up?",
+        "missing_question_date": "Which attendance date or date range should I use?",
         "invalid_question_date": "Provide one valid attendance date or date range.",
-        "unsupported_constraint": "Negated attendance questions are unsupported.",
+        "unsupported_constraint": "This attendance restriction is unsupported. Ask for one positive status or a supported source field.",
         "conflicting_dates": "The question and date filter do not overlap.",
         "document_search_unavailable": _SEARCH_UNAVAILABLE,
         "keyword_unavailable": _SEARCH_UNAVAILABLE,
         "metadata_unavailable": _SEARCH_UNAVAILABLE,
-        "evidence_budget": "The evidence could not fit within the response limit.",
+        "evidence_budget": "The evidence could not fit within the response limit. Narrow the date range or employee scope.",
+        "incomplete_coverage": "The requested attendance evidence is incomplete. Narrow the request or review the source records.",
         "corpus_changed": _SEARCH_UNAVAILABLE,
         "conflicting_evidence": CONFLICTING_EVIDENCE,
     }.get(reason, _NO_EVIDENCE)
@@ -518,6 +564,7 @@ def retrieve(
     """Run the selected retrieval legs with gateway-authorized constraints."""
 
     entities = request.effective_entities
+    question = request.semantic_question or request.question
     if request.route == "none" or not entities:
         reason: Reason = "unsupported_question" if request.route == "none" else "empty_scope"
         mode = "document" if request.route == "document" else "structured"
@@ -545,7 +592,7 @@ def retrieve(
     started = perf_counter()
     if request.route == "document":
         result = answer_document(
-            store, cache, index, request.scope, entities, request.question,
+            store, cache, index, request.scope, entities, question,
             on_date=request.on_date, retry_once=retry_once,
         )
         document_pack = result.evidence_pack
@@ -557,7 +604,7 @@ def retrieve(
     else:
         if request.route == "hybrid":
             result = answer_hybrid(
-                store, cache, index, request.scope, entities, request.question,
+                store, cache, index, request.scope, entities, question,
                 on_date=request.on_date, retry_once=retry_once,
             )
             document_pack = result.evidence_pack
@@ -572,7 +619,7 @@ def retrieve(
             structured_reason = result.structured_reason
         else:
             try:
-                _, question_dates, _ = parse_dates(request.question, request.on_date)
+                _, question_dates, _ = parse_dates(question, request.on_date)
             except RewriteFailure as exc:
                 return RetrievalResult(
                     request=request, retrieval_mode="structured", outcome="unavailable",
@@ -580,7 +627,7 @@ def retrieve(
                     structured_outcome="unavailable", reasons=(exc.reason,),
                 )
             result = answer_question(
-                store, request.scope, request.question,
+                store, request.scope, question,
                 on_date=request.on_date, allowed_entities=entities, question_dates=question_dates,
             )
             structured_outcome = result.outcome
@@ -607,8 +654,8 @@ def retrieve(
     ) if rows else document_pack
     packed_sources = {source_key(entry) for entry in final_pack.entries}
     structured_complete = all(source_key(entry) in packed_sources for entry in structured_entries)
-    fixed_calculation = structured_intent(question_tokens(request.question)) in {
-        "count_present", "highest_department", "highest_employee", "lowest",
+    fixed_calculation = structured_intent(question_tokens(question)) in {
+        "count_present", "count_status", "total_hours", "highest_department", "highest_employee", "lowest",
     }
     required_legs_answered = request.route != "hybrid" or (
         structured_outcome == document_outcome == "answered"
@@ -633,6 +680,7 @@ def retrieve(
             and document_outcome == "answered"
             and result.retrieval_mode == request.route
             and bool(final_pack.entries)
+            and document_reason != "partial_evidence"
             and structured_complete
             and not fixed_calculation
             and required_legs_answered

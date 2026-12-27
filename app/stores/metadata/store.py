@@ -401,7 +401,25 @@ class MetadataStore:
         )
         with self._session() as session:
             sources = [tuple(row) for row in session.execute(statement)]
-        return hashlib.sha256(json.dumps(sources).encode()).hexdigest()
+            row = AttendanceRecordRow
+            records = self._active_scope(
+                select(row.id, row.entity_id, row.employee_id, row.employee_name, row.attendance_date,
+                       row.status, row.department, row.check_in, row.check_out, row.total_hours,
+                       row.source_file, row.source_page_or_row, row.extraction_confidence, row.review_status)
+                .join(DocumentRow, DocumentRow.id == row.document_id)
+                .where(row.product_id == context.product_id, row.tenant_id == context.tenant_id,
+                       row.module == context.module, row.classification == context.classification,
+                       row.entity_id == DocumentRow.entity_id),
+                context, allowed_entities,
+            ).order_by(row.id)
+            facts = [tuple(record) for record in session.execute(records)]
+            chunks = self._searchable_chunks(context, _clean_entities(allowed_entities)).with_only_columns(
+                ChunkRow.id, ChunkRow.record_id, ChunkRow.text, ChunkRow.employee_id,
+                ChunkRow.employee_name, ChunkRow.source_file, ChunkRow.source_page_or_row,
+                ChunkRow.extraction_confidence,
+            ).order_by(ChunkRow.id)
+            evidence = [tuple(chunk) for chunk in session.execute(chunks)]
+        return hashlib.sha256(json.dumps([sources, facts, evidence]).encode()).hexdigest()
 
     def active_document_ids(self, context: RequestContext, allowed_entities: Collection[str]) -> list[str]:
         statement = self._active_scope(select(DocumentRow.id), context, allowed_entities)
@@ -414,6 +432,15 @@ class MetadataStore:
             DocumentRow.classification == context.classification,
             DocumentRow.entity_id.in_(_clean_entities(allowed_entities)),
         ).order_by(DocumentRow.id)
+
+    def superseded_scope_document_ids(self, context: RequestContext, allowed_entities: Collection[str]) -> list[str]:
+        statement = self._scope_documents(select(DocumentRow.id), context).where(
+            DocumentRow.status == "superseded",
+            DocumentRow.classification == context.classification,
+            DocumentRow.entity_id.in_(_clean_entities(allowed_entities)),
+        )
+        with self._session() as session:
+            return list(session.scalars(statement))
 
     def mark_indexed(self, document_id: str, payload_version: int) -> None:
         try:
@@ -440,6 +467,15 @@ class MetadataStore:
         with self._session() as session:
             return list(session.scalars(statement))
 
+    def matching_status_chunks(self, context: RequestContext, allowed_entities: Collection[str],
+                               statuses: Collection[str], window: tuple[str, str] | None,
+                               employee_ids: tuple[str, ...], *, limit: int) -> list[StoredChunk]:
+        """Exact canonical status retrieval with the same SQL scope as vector hydration."""
+        statement = self._constrain_search(self._searchable_chunks(context, _clean_entities(allowed_entities)), window, employee_ids)
+        statement = statement.where(AttendanceRecordRow.status.in_(statuses)).order_by(ChunkRow.id).limit(limit)
+        with self._session() as session:
+            return [self._to_chunk(*row) for row in session.execute(statement)]
+
     @staticmethod
     def _constrain_search(statement, window, employee_ids):
         if window is not None:
@@ -455,10 +491,20 @@ class MetadataStore:
         statement = self._constrain_search(
             self._searchable_chunks(context, _clean_entities(allowed_entities)), window, ()
         ).where(
-            func.lower(ChunkRow.employee_name) == name.lower(),
+            func.lower(func.coalesce(AttendanceRecordRow.employee_name, ChunkRow.employee_name)) == name.lower(),
             ChunkRow.employee_id.is_not(None),
             ChunkRow.employee_id != "",
-        ).with_only_columns(ChunkRow.employee_id).distinct().limit(2)
+        ).with_only_columns(ChunkRow.entity_id, ChunkRow.employee_id).distinct().limit(2)
+        with self._session() as session:
+            return [employee_id for _, employee_id in session.execute(statement)]
+
+    def scoped_employee_entities(
+        self, context: RequestContext, allowed_entities: Collection[str],
+        employee_id: str, window: tuple[str, str] | None,
+    ) -> list[str]:
+        statement = self._constrain_search(
+            self._searchable_chunks(context, _clean_entities(allowed_entities)), window, (employee_id,),
+        ).with_only_columns(ChunkRow.entity_id).distinct().limit(2)
         with self._session() as session:
             return list(session.scalars(statement))
 
@@ -483,7 +529,7 @@ class MetadataStore:
             .where(
                 or_(
                     ChunkRow.employee_id == stripped,
-                    func.lower(ChunkRow.employee_name) == stripped.lower(),
+                    func.lower(func.coalesce(AttendanceRecordRow.employee_name, ChunkRow.employee_name)) == stripped.lower(),
                 ),
             )
             .order_by(ChunkRow.text, ChunkRow.id)
@@ -500,6 +546,7 @@ class MetadataStore:
                 ChunkRow, DocumentRow.status, DocumentRow.version,
                 AttendanceRecordRow.attendance_date, AttendanceRecordRow.status, AttendanceRecordRow.department,
                 AttendanceRecordRow.check_in, AttendanceRecordRow.check_out, AttendanceRecordRow.total_hours,
+                AttendanceRecordRow.employee_name, AttendanceRecordRow.extraction_confidence,
             ), context)
             .outerjoin(AttendanceRecordRow, AttendanceRecordRow.id == ChunkRow.record_id)
             .where(
@@ -567,6 +614,7 @@ class MetadataStore:
         statement = select(
             ChunkRow, DocumentRow.status, DocumentRow.version,
             row.attendance_date, row.status, row.department, row.check_in, row.check_out, row.total_hours,
+            row.employee_name, row.extraction_confidence,
         )
         return self._scope_chunks(statement, context).outerjoin(row, row.id == ChunkRow.record_id).where(
             DocumentRow.status == "active",
@@ -725,17 +773,22 @@ class MetadataStore:
         check_in: str | None = None,
         check_out: str | None = None,
         total_hours: float | None = None,
+        canonical_employee_name: str | None = None,
+        canonical_confidence: float | None = None,
     ) -> StoredChunk:
+        confidence = row.extraction_confidence
+        if canonical_confidence is not None:
+            confidence = min(confidence, canonical_confidence) if 0 <= canonical_confidence <= 1 else canonical_confidence
         return StoredChunk(
             id=row.id,
             document_id=row.document_id,
             record_id=row.record_id,
             text=row.text,
             employee_id=row.employee_id,
-            employee_name=row.employee_name,
+            employee_name=canonical_employee_name if canonical_employee_name is not None else row.employee_name,
             source_file=row.source_file,
             source_page_or_row=row.source_page_or_row,
-            extraction_confidence=row.extraction_confidence,
+            extraction_confidence=confidence,
             review_status=row.review_status,
             product_id=row.product_id,
             tenant_id=row.tenant_id,

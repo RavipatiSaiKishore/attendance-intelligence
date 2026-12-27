@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 NAME = "attendance-intelligence-assessment"
 ROOT_FILES = {
     "README.md", "pyproject.toml", ".env.example", ".gitignore", ".dockerignore",
-    "docker-compose.yml", "docker/Dockerfile",
+    "docker-compose.yml", "docker/Dockerfile", "docker/Dockerfile.semantic-reuse",
 }
 FOLDERS = {
     "app": {".py"}, "scripts": {".py"}, "tests": {".py"},

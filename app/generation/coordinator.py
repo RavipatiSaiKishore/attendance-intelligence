@@ -9,10 +9,11 @@ from typing import Literal
 
 from app.generation.contracts import (
     DEFAULT_PROMPT_VERSION, MAX_PROVIDER_OUTPUT_BYTES, GenerationProvider,
-    ProviderRateLimited, ProviderRequest, ProviderResponse, ProviderUnavailable,
+    ProviderRateLimited, ProviderRequest, ProviderResponse, ProviderSkipped, ProviderUnavailable,
     TimedGenerationProvider, TransientProviderFailure,
 )
 from app.generation.prompt import system_template
+from app.retrieval import telemetry
 
 AttemptState = Literal["ready", "unavailable", "rate_limited", "rejected", "busy", "deadline"]
 HealthState = Literal["not_checked", "ready", "unavailable", "rate_limited", "rejected"]
@@ -22,18 +23,22 @@ HealthState = Literal["not_checked", "ready", "unavailable", "rate_limited", "re
 class ProviderTarget:
     provider: GenerationProvider
     timeout: float
-    kind: Literal["ollama", "injected"]
-    display_name: Literal["local-model", "test-provider"]
+    kind: Literal["ollama", "injected", "groq"]
+    display_name: Literal["local-model", "test-provider", "qwen/qwen3.8-27b"]
     model_ref: str | None = None
 
 
 @dataclass(frozen=True)
 class ProviderAttempt:
     slot: Literal["primary", "secondary"]
-    kind: Literal["ollama", "injected"]
+    kind: Literal["ollama", "injected", "groq"]
     model_ref: str | None
     status: Literal["ready", "unavailable", "rate_limited", "rejected", "busy", "deadline", "cooldown", "timeout", "error"]
     dispatched: bool
+    elapsed_ms: float = 0
+    prompt_tokens: int | None = None
+    completion_tokens: int | None = None
+    failure_code: str | None = None
 
 
 @dataclass
@@ -84,11 +89,15 @@ class GenerationCoordinator:
         return self._primary is not None
 
     @property
+    def requires_subject_aliases(self) -> bool:
+        return any(slot is not None and slot.target.kind == "groq" for slot in (self._primary, self._secondary))
+
+    @property
     def prompt_version(self) -> str:
         return self._prompt_version
 
     def deadline(self) -> float:
-        return monotonic() + self._deadline_seconds
+        return monotonic() + telemetry.remaining(self._deadline_seconds)
 
     def configured_targets(self) -> list[dict[str, str | None]]:
         return [
@@ -133,9 +142,13 @@ class GenerationCoordinator:
         self, slot: _Slot, name: Literal["primary", "secondary"], request: ProviderRequest, *,
         deadline: float, observe: Callable[[ProviderAttempt], None] | None,
     ) -> tuple[AttemptState, ProviderResponse | None]:
-        def record(status, dispatched: bool) -> None:
+        started = monotonic()
+
+        def record(status, dispatched: bool, response=None, failure_code=None) -> None:
             if observe is not None:
-                observe(ProviderAttempt(name, slot.target.kind, slot.target.model_ref, status, dispatched))
+                observe(ProviderAttempt(name, slot.target.kind, slot.target.model_ref, status, dispatched,
+                                        round((monotonic() - started) * 1000, 3),
+                                        response.prompt_tokens if response else None, response.completion_tokens if response else None, failure_code))
 
         with self._lock:
             now = monotonic()
@@ -171,29 +184,36 @@ class GenerationCoordinator:
             return "busy", None
 
         timed_out = False
+        failure_code = None
         try:
             response = future.result(timeout=max(0.0, attempt_deadline - monotonic()))
         except WaitTimeout:
             state = "unavailable"
             timed_out = True
-        except ProviderRateLimited:
+        except ProviderSkipped as exc:
+            record(exc.reason, False)
+            return ("rate_limited" if exc.reason == "cooldown" else exc.reason), None
+        except ProviderRateLimited as exc:
             state = "rate_limited"
-        except TransientProviderFailure:
+            failure_code = exc.code
+        except TransientProviderFailure as exc:
             state = "unavailable"
-        except ProviderUnavailable:
+            failure_code = exc.code
+        except ProviderUnavailable as exc:
             state = "rejected"
+            failure_code = exc.code
         except Exception:
             record("error", True)
             raise
         else:
             if monotonic() < attempt_deadline:
                 self._report(slot, sequence, "ready")
-                record("ready", True)
+                record("ready", True, response)
                 return "ready", response
             state = "unavailable"
             timed_out = True
         self._report(slot, sequence, state)
-        record("timeout" if timed_out else state, True)
+        record("timeout" if timed_out else state, True, failure_code="deadline" if timed_out else failure_code)
         return state, None
 
     def _run_provider(
@@ -205,7 +225,7 @@ class GenerationCoordinator:
         try:
             remaining = deadline - monotonic()
             if remaining <= 0:
-                raise TransientProviderFailure("Provider attempt deadline expired.")
+                raise ProviderSkipped("deadline")
             if isinstance(target.provider, TimedGenerationProvider):
                 response = target.provider.generate_with_timeout(request, timeout=remaining)
             else:

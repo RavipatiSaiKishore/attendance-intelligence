@@ -15,3 +15,5 @@ attendance.db-*
 *.sqlite
 *.sqlite3
 submission/
+~$*
+docs/Attendance Intelligence - Changes Since Previous Presentation.docx

@@ -19,17 +19,20 @@ Reason = Literal[
     "no_document_evidence",
     "document_search_unavailable",
     "invalid_question_date",
+    "missing_question_date",
     "unsupported_constraint",
     "conflicting_dates",
     "question_too_long",
     "too_many_subjects",
     "ambiguous_employee",
     "unresolved_employee",
+    "missing_employee",
     "corpus_changed",
     "conflicting_evidence",
     "insufficient_relevance",
     "incomplete_coverage",
     "evidence_budget",
+    "partial_evidence",
     "metadata_unavailable",
     "keyword_unavailable",
 ]
@@ -73,6 +76,9 @@ class RetrievalRequest:
     route: RouteName
     on_date: str | None = None
     entity_filter: str | None = None
+    semantic_question: str | None = None
+    rewrite_reason: str = "not_needed"
+    rewrite_attempted: bool = False
 
     @property
     def effective_entities(self) -> frozenset[str]:

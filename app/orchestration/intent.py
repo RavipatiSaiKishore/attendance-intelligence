@@ -4,10 +4,11 @@ import re
 from typing import Literal
 
 from app.domain.models import RouteName as RouteName
+from app.domain.concepts import normalize_status_phrases
 
 StructuredIntent = Literal[
     "present_on", "count_present", "average", "highest_department", "highest_employee", "lowest",
-    "employee_threshold", "date_coverage", "status_lookup",
+    "employee_threshold", "date_coverage", "status_lookup", "count_status", "total_hours",
 ]
 
 _TOKEN = re.compile(r"[^\W_]+")
@@ -43,7 +44,7 @@ DATE_COVERAGE = re.compile(
 )
 CLOCK_QUESTION = re.compile(
     r"\b(?:what\s+time|when)\s+did\s+([^?;.!]+?)\s+"
-    r"(?:check[ -]+(?:in|out)|arrive|depart)\b", re.IGNORECASE,
+    r"(?:check[ -]+(?:in|out)|clock[ -]+(?:in|out)|sign[ -]+(?:in|out)|arrive|depart)\b", re.IGNORECASE,
 )
 
 
@@ -57,11 +58,12 @@ _NEGATED_ATTENDANCE = re.compile(
 
 
 def has_negated_attendance(question: str) -> bool:
-    return _NEGATED_ATTENDANCE.search(question) is not None
+    normalized = normalize_status_phrases(question)
+    return _NEGATED_ATTENDANCE.search(normalized) is not None or bool(re.search(r"\b(?:not|never|without|wasn['’]t|weren['’]t|isn['’]t|aren['’]t)\s+WFH\b", normalized, re.I))
 
 
 def question_tokens(question: str) -> set[str]:
-    return set(_TOKEN.findall(question.casefold()))
+    return set(_TOKEN.findall(normalize_status_phrases(question).casefold()))
 
 
 STATUS_LABELS = {"work_from_home": "Working from home", "absent": "Absent",
@@ -76,14 +78,18 @@ def requested_statuses(tokens: set[str]) -> set[str]:
 
 
 def structured_intent(tokens: set[str]) -> StructuredIntent | None:
+    if "hours" in tokens and tokens & {"work", "worked", "working", "attendance"} and (
+        "sum" in tokens or "total" in tokens or {"how", "many"} <= tokens
+    ):
+        return "total_hours"
     if "attendance" in tokens and tokens & {"employee", "employees", "staff", "who"} and (
         tokens & {"bad", "poor", "low", "below", "less", "under", "good", "least", "minimum", "higher", "more", "above", "greater", "over", "at", "exactly", "equal"}
     ):
         return "employee_threshold"
     if "present" in tokens and ({"how", "many"} <= tokens or "count" in tokens):
         return "count_present"
-    if tokens & {"who", "employee", "employees", "staff"} and requested_statuses(tokens) & STATUS_LABELS.keys():
-        return "status_lookup"
+    if tokens & {"who", "employee", "employees", "staff", "people", "workers"} and requested_statuses(tokens) & STATUS_LABELS.keys():
+        return "count_status" if {"how", "many"} <= tokens or "count" in tokens else "status_lookup"
     if {"who", "present"} <= tokens and tokens & {"was", "were", "is"}:
         return "present_on"
     if {"average", "attendance"} <= tokens:
@@ -112,10 +118,14 @@ def classify_route(question: str) -> RouteName:
         return "structured"
     tokens = question_tokens(ALL_DATES.sub("", text))
     intent = structured_intent(tokens)
-    if intent in {"employee_threshold", "status_lookup"}:
+    document = requests_document(text, tokens)
+    if document and (intent == "status_lookup" or (
+        intent == "total_hours" and not ({"what", "sum"} & tokens or {"how", "many"} <= tokens)
+    )):
+        return "document"
+    if intent in {"employee_threshold", "status_lookup", "count_status"}:
         return "structured"
     structured = intent is not None
-    document = requests_document(text, tokens)
     if structured and document:
         return "hybrid"
     if structured:

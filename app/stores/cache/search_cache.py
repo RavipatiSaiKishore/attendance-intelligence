@@ -10,9 +10,11 @@ from dataclasses import dataclass
 from threading import Lock
 
 from app.domain.models import RequestContext
+from app.retrieval import telemetry
 from app.stores.keyword.search import search_exact
 from app.stores.metadata.store import MetadataStore, StoredChunk
-from app.stores.vector.index import PAYLOAD_VERSION, SEARCH_LIMIT, VectorIndex
+from app.stores.vector.index import IndexFailure, PAYLOAD_VERSION, SEARCH_LIMIT, VectorIndex
+from app.stores.vector.embedding import EmbeddingFailure, query_projection
 
 CACHE_TTL_SECONDS = 60
 KEYWORD_MODE = "keyword"
@@ -53,19 +55,43 @@ def cached_vector_search(
     employee_ids: tuple[str, ...] = (),
     revision: str | None = None,
 ) -> list[StoredChunk]:
+    telemetry.count("vector_search_requests")
     embedder = index.embedder
     embedding = (
         type(embedder).__module__, type(embedder).__qualname__, embedder.dimension,
-        getattr(embedder, "cache_version", None),
+        getattr(embedder, "cache_version", None), index.collection,
+        getattr(embedder, "identity", None), getattr(embedder, "projection_version", None),
+        index.write_revision if not index.requires_verified_readiness else None,
     )
-    return _cached(
+    revision_at_start = index.write_revision
+    verified = None
+    cache_term = None
+    if index.requires_verified_readiness and question.strip() and allowed_entities:
+        verified = index.verified_scope_revision(store, context, allowed_entities, window=window, employee_ids=employee_ids)
+        embedding += (verified,)
+        try:
+            cache_term = query_projection(question)
+        except EmbeddingFailure as exc:
+            raise IndexFailure(str(exc)) from None
+    if not index.requires_verified_readiness and question.strip() and allowed_entities:
+        # A cached result cannot conceal a missing or incompatible collection.
+        schema = index.index_schema_status()
+        if schema in {"schema_mismatch", "unavailable"}:
+            raise IndexFailure("embedding collection schema mismatch" if schema == "schema_mismatch" else "vector store unavailable")
+        embedding += (schema,)
+    found = _cached(
         cache, store, context, allowed_entities, VECTOR_MODE, question,
         lambda stripped: index.search_similar(
             store, context, allowed_entities, stripped, window=window, employee_ids=employee_ids,
         ),
         window=window, employee_ids=employee_ids, limit=SEARCH_LIMIT,
-        revision=revision, embedding=embedding,
+        revision=revision, embedding=embedding, cache_term=cache_term,
     )
+    if verified is None and revision_at_start != index.write_revision:
+        raise IndexFailure("semantic corpus changed")
+    if verified is not None and verified != index.verified_scope_revision(store, context, allowed_entities, window=window, employee_ids=employee_ids):
+        raise IndexFailure("semantic corpus changed")
+    return found
 
 
 def _cached(
@@ -82,6 +108,7 @@ def _cached(
     limit: int | None,
     revision: str | None,
     embedding: tuple | None = None,
+    cache_term: str | None = None,
 ) -> list[StoredChunk]:
     stripped = term.strip()
     if not stripped or not allowed_entities:
@@ -89,10 +116,11 @@ def _cached(
     if revision is None:
         revision = store.corpus_revision(context, allowed_entities)
     key = cache_key(
-        context, allowed_entities, mode, stripped, window=window, employee_ids=employee_ids,
+        context, allowed_entities, mode, cache_term if cache_term is not None else stripped, window=window, employee_ids=employee_ids,
         limit=limit, revision=revision, embedding=embedding,
     )
-    cached_ids = cache.get(key)
+    with telemetry.timed("cache_read"):
+        cached_ids = cache.get(key)
     if cached_ids is not None and (limit is None or len(cached_ids) <= limit):
         visible = store.scoped_chunks_by_ids(
             context, allowed_entities, cached_ids, window=window, employee_ids=employee_ids,
@@ -103,11 +131,25 @@ def _cached(
                 if chunk.employee_id == stripped or (chunk.employee_name or "").lower() == stripped.lower()
             ]
         if [chunk.id for chunk in visible] == cached_ids:
+            telemetry.count(f"{mode}_cache_hits")
             return visible
-    found = search(stripped)
+        telemetry.count(f"{mode}_cache_stale")
+    telemetry.count(f"{mode}_cache_misses")
+    if mode == VECTOR_MODE and (previous_failure := telemetry.vector_failure(key)) is not None:
+        telemetry.count("vector_failed_replays_skipped")
+        raise IndexFailure(previous_failure)
+    telemetry.count(f"{mode}_search_attempts")
+    try:
+        with telemetry.timed(f"{mode}_search"):
+            found = search(stripped)
+    except IndexFailure as exc:
+        if mode == VECTOR_MODE:
+            telemetry.vector_failure(key, exc.reason)
+        raise
     # Index writes follow SQL commits, so an empty vector result is not definitive.
     if found or mode == KEYWORD_MODE:
-        cache.set(key, [chunk.id for chunk in found])
+        with telemetry.timed("cache_write"):
+            cache.set(key, [chunk.id for chunk in found])
     return found
 
 
@@ -124,7 +166,7 @@ def cache_key(
     embedding: tuple | None = None,
 ) -> str:
     payload = {
-        "version": 3,
+        "version": 4,
         "index_format": PAYLOAD_VERSION,
         "product_id": context.product_id,
         "tenant_id": context.tenant_id,
@@ -141,7 +183,7 @@ def cache_key(
         "term_digest": hashlib.sha256(normalize_term(mode, term).encode()).hexdigest(),
     }
     encoded = json.dumps(payload, separators=(",", ":"), sort_keys=True).encode()
-    return "attendance-search:v3:" + hashlib.sha256(encoded).hexdigest()
+    return "attendance-search:v4:" + hashlib.sha256(encoded).hexdigest()
 
 
 def normalize_term(mode: str, term: str) -> str:
@@ -218,9 +260,10 @@ class MemorySearchCache(SearchCache):
 class RedisSearchCache(SearchCache):
     """Redis is optional. A connection error is a miss, and a failed write is ignored."""
 
-    def __init__(self, client: object, *, ttl_seconds: int = CACHE_TTL_SECONDS) -> None:
+    def __init__(self, client: object, *, ttl_seconds: int = CACHE_TTL_SECONDS, timeout_seconds: float = 2) -> None:
         self.client = client
         self.ttl_seconds = ttl_seconds
+        self.timeout_seconds = timeout_seconds
 
     def health_status(self) -> str:
         try:
@@ -229,24 +272,39 @@ class RedisSearchCache(SearchCache):
             return "unavailable"
 
     def get(self, key: str) -> list[str] | None:
+        if telemetry.remaining(self.timeout_seconds) < self.timeout_seconds:
+            telemetry.outcome("cache", "budget_skipped")
+            return None
         try:
             raw = self.client.get(key)  # type: ignore[attr-defined]
         except Exception:
+            telemetry.outcome("cache", "unavailable")
             return None
         if raw is None:
             return None
+        if not isinstance(raw, (str, bytes, bytearray)) or len(raw) > 32768:
+            telemetry.outcome("cache", "invalid_entry")
+            return None
         try:
             loaded = json.loads(raw)
-        except (UnicodeDecodeError, ValueError, TypeError):
+        except (UnicodeDecodeError, ValueError, TypeError, RecursionError):
+            telemetry.outcome("cache", "invalid_entry")
             return None
-        if not isinstance(loaded, list) or not all(isinstance(item, str) for item in loaded):
+        if (not isinstance(loaded, list) or len(loaded) > SEARCH_LIMIT
+            or not all(isinstance(item, str) and 0 < len(item) <= 128 for item in loaded)
+            or len(set(loaded)) != len(loaded)):
+            telemetry.outcome("cache", "invalid_entry")
             return None
         return loaded
 
     def set(self, key: str, chunk_ids: list[str]) -> None:
+        if telemetry.remaining(self.timeout_seconds) < self.timeout_seconds:
+            telemetry.outcome("cache", "budget_skipped")
+            return
         try:
             self.client.set(key, json.dumps(chunk_ids), ex=self.ttl_seconds)  # type: ignore[attr-defined]
         except Exception:
+            telemetry.outcome("cache", "unavailable")
             return
 
 
@@ -261,4 +319,4 @@ def build_search_cache(redis_url: str = "", *, timeout_seconds: float = 2) -> Se
         redis_url.strip(), socket_connect_timeout=timeout_seconds, socket_timeout=timeout_seconds,
         retry=Retry(NoBackoff(), 0),
     )
-    return RedisSearchCache(client)
+    return RedisSearchCache(client, timeout_seconds=timeout_seconds)

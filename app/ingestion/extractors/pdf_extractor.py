@@ -14,6 +14,7 @@ from pypdf import PdfReader
 from app.domain.models import AttendanceRecord, RequestContext
 from app.ingestion.errors import IngestError
 from app.ingestion.fields import STATUS_MAP, TIME_TEXT, as_iso_date, build_record
+from app.ingestion.limits import MAX_PDF_PAGES, MAX_RECORDS_PER_FILE
 
 DATE_TEXT = re.compile(r"^\d{2}/\d{2}/\d{4}$|^\d{4}-\d{2}-\d{2}$")
 NUMBER_TEXT = re.compile(r"^\d+(?:\.\d+)?$")
@@ -31,34 +32,42 @@ def parse_attendance_pdf(
         raise IngestError("encrypted pdf is unsupported", source_file=label)
     if not reader.pages:
         raise IngestError("pdf has no pages", source_file=label)
-    text = reader.pages[0].extract_text() or ""
-    if not text.strip():
-        raise IngestError(
-            "pdf has no text layer; ingest it as a scanned image",
-            source_file=label,
-        )
-
+    if len(reader.pages) > MAX_PDF_PAGES:
+        raise IngestError("attendance PDF exceeds the page limit", source_file=label)
     records: list[AttendanceRecord] = []
-    for line in text.splitlines():
-        parsed = _parse_line(line.strip())
-        if parsed is None:
-            continue
-        location = f"page 1, table row {len(records) + 2}"
-        records.append(
-            build_record(
-                context=context,
-                source_file=label,
-                location=location,
-                attendance_date=as_iso_date(parsed["date"], label, location),
-                employee_id=parsed["employee_id"],
-                employee_name=parsed["employee_name"],
-                department=parsed["department"],
-                raw_status=parsed["status"],
-                check_in=parsed["check_in"],
-                check_out=parsed["check_out"],
-                total_hours=parsed["total_hours"],
+    for page_number, page in enumerate(reader.pages, start=1):
+        text = page.extract_text() or ""
+        if not text.strip():
+            raise IngestError("pdf page has no text layer; ingest it as a scanned image",
+                              source_file=label, source_page_or_row=f"page {page_number}")
+        table_row = 1
+        for line in text.splitlines():
+            parsed = _parse_line(line.strip())
+            if parsed is None:
+                parts = line.split()
+                if len(parts) >= 2 and DATE_TEXT.fullmatch(parts[0]) and re.fullmatch(r"E\d+", parts[1]):
+                    raise IngestError("attendance row could not be parsed", source_file=label,
+                                      source_page_or_row=f"page {page_number}, table row {table_row + 1}")
+                continue
+            table_row += 1
+            if len(records) >= MAX_RECORDS_PER_FILE:
+                raise IngestError("attendance file exceeds the record limit", source_file=label)
+            location = f"page {page_number}, table row {table_row}"
+            records.append(
+                build_record(
+                    context=context,
+                    source_file=label,
+                    location=location,
+                    attendance_date=as_iso_date(parsed["date"], label, location),
+                    employee_id=parsed["employee_id"],
+                    employee_name=parsed["employee_name"],
+                    department=parsed["department"],
+                    raw_status=parsed["status"],
+                    check_in=parsed["check_in"],
+                    check_out=parsed["check_out"],
+                    total_hours=parsed["total_hours"],
+                )
             )
-        )
     if not records:
         raise IngestError("pdf text did not contain an attendance table", source_file=label)
     return records

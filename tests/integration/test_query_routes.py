@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
-from pydantic import ValidationError
+from pydantic import SecretStr, ValidationError
 from qdrant_client import QdrantClient
 from sqlalchemy import update
 
@@ -73,7 +73,51 @@ def test_classifier_does_not_read_a_store_or_qdrant() -> None:
     assert "qdrant" not in names
     imports = {node.module for node in ast.walk(tree) if isinstance(node, ast.ImportFrom)}
     imports.update(alias.name for node in ast.walk(tree) if isinstance(node, ast.Import) for alias in node.names)
-    assert imports == {"re", "typing", "app.domain.models"}
+    assert imports == {"re", "typing", "app.domain.models", "app.domain.concepts"}
+
+
+@pytest.mark.parametrize("wording", ["working remotely", "working from home", "WFH", "telecommuting", "remote work", "home-based work"])
+def test_remote_evidence_paraphrases_retrieve_exact_canonical_status(wording):
+    store, index, cache = _loaded_all()
+    result = answer_document(store, cache, index, _context(), _entities(),
+                             f"Show evidence of employees {wording} on 9 March 2026", entity_filter="ENT-ENG")
+    assert result.outcome == "answered"
+    assert {c.employee_id for c in result.citations} == {"E002"}
+    assert {c.attendance_date for c in result.citations} == {"2026-03-09"}
+    assert "work from home" in result.answer
+    assert result.document_coverage.statuses == ("work_from_home",)
+
+
+def test_remote_roster_coverage_cannot_be_silently_truncated(monkeypatch):
+    store, index, cache = _loaded_all()
+    monkeypatch.setattr(limits, "MAX_PACKED_ENTRIES", 1)
+    result = answer_document(store, cache, index, _context(), _entities(),
+                             "Show evidence of employees working remotely from 9-13 March 2026", entity_filter="ENT-ENG")
+    assert result.outcome == "unavailable" and result.reason == "evidence_budget"
+    assert not result.citations
+
+
+def test_api_rewrites_only_after_local_subject_and_date_validation(monkeypatch):
+    store, index, cache = _loaded()
+    app = create_app(store=store, vector_index=index, search_cache=cache,
+                     registry=build_registry(PHASE5_KEY_A, PHASE5_KEY_B))
+    app.state.groq_api_key = SecretStr("fixture-key")
+    calls = []
+    def respond(payload, key):
+        calls.append(payload)
+        return {"concept": "work_from_home"}, "classified"
+    monkeypatch.setattr("app.orchestration.semantic_rewrite.groq_chat", respond)
+    with TestClient(app) as api:
+        phrase = "Show evidence of employees carrying out duties from their residence on 9 March 2026"
+        response = api.post("/query", json={**_context().model_dump(), "question": phrase}, headers={"X-API-Key": PHASE5_KEY_A})
+        assert response.status_code == 200 and response.json()["outcome"] == "answered"
+        assert {(c["employee_id"], c["attendance_date"]) for c in response.json()["citations"]} == {("E002", "2026-03-09")}
+        hidden = api.post("/query", json={**_context(tenant_id="tenant_b", entity_id="ENT-SALES").model_dump(),
+                                         "question": "When did Arun Mehta sign in on 12 March 2026?"}, headers={"X-API-Key": PHASE5_KEY_B})
+        assert hidden.status_code == 200 and hidden.json()["outcome"] == "unavailable"
+        missing = api.post("/query", json={**_context().model_dump(), "question": phrase.replace("2026", "2025")}, headers={"X-API-Key": PHASE5_KEY_A})
+        assert missing.status_code == 200 and missing.json()["outcome"] == "unavailable"
+        assert len(calls) == 1
 
 
 def test_threshold_chat_follow_up_returns_scoped_citations() -> None:
@@ -1704,3 +1748,137 @@ def _review_record() -> AttendanceRecord:
         module="attendance",
         classification="internal",
     )
+
+
+def test_reused_employee_id_requires_entity_and_counts_distinct_people():
+    store, index, cache = _loaded()
+    caller = _context()
+    day = "2026-03-12"
+    original = next(row for row in store.list_records(caller)
+                    if row.employee_id == "E002" and row.attendance_date == day)
+    other = _context(entity_id="ENT-FIN")
+    store.save_document(
+        other, source_file="other-identity.csv", checksum="other-identity",
+        records=[original.model_copy(update={
+            "source_file": "other-identity.csv", "entity_id": other.entity_id,
+            "employee_name": "Different Employee", "check_in": "07:00",
+        })],
+    )
+    index.backfill_scope(store, other, (other.entity_id,))
+    for subject in ("E002", "Arun Mehta"):
+        result = answer_document(store, cache, index, caller, _entities(),
+                                 f"Show check-in evidence for {subject} on {day}")
+        assert result.reason == "ambiguous_employee"
+        assert not result.citations
+    narrowed = answer_document(store, cache, index, caller, _entities(),
+                               f"Show check-in evidence for E002 on {day}", entity_filter="ENT-ENG")
+    assert "09:08" in narrowed.answer and "07:00" not in narrowed.answer
+    result = answer_hybrid(store, cache, index, caller, _entities(), f"How many employees were present on {day}?")
+    assert result.answer == "Present on 2026-03-12: 2 employees."
+    assert result.present_employee_ids.count("E002") == 2
+
+
+def test_canonical_name_correction_invalidates_negative_and_positive_search_cache():
+    from app.stores.cache.search_cache import cached_keyword_search
+
+    store, index, cache = _loaded()
+    caller = _context()
+    day = "2026-03-12"
+    old = f"Show evidence for Arun Mehta on {day}"
+    new = f"Show evidence for Updated Person on {day}"
+    assert answer_document(store, cache, index, caller, _entities(), old).outcome == "answered"
+    assert answer_document(store, cache, index, caller, _entities(), new).outcome == "unavailable"
+    window = (day, day)
+    assert not cached_keyword_search(cache, store, caller, _entities(), "Updated Person", window=window)
+    assert cached_keyword_search(cache, store, caller, _entities(), "Arun Mehta", window=window)
+    revision = store.corpus_revision(caller, _entities())
+    with store.engine.begin() as connection:
+        connection.execute(update(AttendanceRecordRow).where(
+            AttendanceRecordRow.tenant_id == caller.tenant_id,
+            AttendanceRecordRow.employee_id == "E002",
+            AttendanceRecordRow.attendance_date == day,
+        ).values(employee_name="Updated Person", extraction_confidence=0.42))
+    assert cached_keyword_search(cache, store, caller, _entities(), "Updated Person", window=window)
+    assert not cached_keyword_search(cache, store, caller, _entities(), "Arun Mehta", window=window)
+    assert store.corpus_revision(caller, _entities()) != revision
+    assert answer_document(store, cache, index, caller, _entities(), old).outcome == "unavailable"
+    corrected = answer_document(store, cache, index, caller, _entities(), new)
+    assert corrected.outcome == "answered"
+    assert all(chunk.employee_name == "Updated Person" and chunk.extraction_confidence == 0.42 for chunk in corrected.chunks)
+    assert corrected.confidence == CONFIDENCE["limited"]
+
+
+def test_document_fallback_reports_requested_status_alongside_clock():
+    store, index, cache = _loaded()
+    result = answer_document(store, cache, index, _context(), _entities(),
+                             "Show check-in and status evidence for E002 on 12 March 2026")
+    assert result.outcome == "answered"
+    assert "Check-in 09:08" in result.answer
+    assert "Status present" in result.answer
+
+
+def test_partial_samples_are_identified_and_explicit_field_coverage_is_required(monkeypatch):
+    store, index, cache = _loaded()
+    caller = _context()
+    monkeypatch.setattr(limits, "MAX_PACKED_ENTRIES", 1)
+    result = answer_document(store, cache, index, caller, _entities(),
+                             "Show attendance source on 12 March 2026")
+    assert result.outcome == "answered" and result.reason == "partial_evidence"
+    assert "selected matching records" in result.answer
+    result = answer_document(store, cache, index, caller, _entities(),
+                             "Show check-in evidence for E002 from 9-13 March 2026")
+    assert result.outcome == "unavailable"
+    assert result.reason in {"incomplete_coverage", "evidence_budget"}
+    assert not result.citations
+
+
+def test_document_exclusions_and_extra_unmatched_constraints_are_rejected():
+    store, index, cache = _loaded()
+    for question in ("Show check-in evidence for E002 except on 12 March 2026",
+                     "Show check-in evidence for E002 without approval on 12 March 2026",
+                     "Show check-in evidence for E002 engineering Arun unsupported on 12 March 2026"):
+        result = answer_document(store, cache, index, _context(), _entities(), question)
+        assert result.outcome == "unavailable"
+        assert not result.citations
+
+
+def test_structured_filters_counts_totals_and_unsupported_subjects():
+    store, index, cache = _loaded()
+    api = TestClient(create_app(store=store, vector_index=index, search_cache=cache,
+                                registry=build_registry(PHASE5_KEY_A, PHASE5_KEY_B)))
+    def ask(question, **filters):
+        return api.post("/query", headers={"X-API-Key": PHASE5_KEY_A},
+                        json={**_scope(), "question": question, "filters": {"entity_id": "ENT-ENG", **filters}})
+    response = ask("Who was present?", date="2026-03-12")
+    assert response.json()["present_employee_ids"] == ["E002"]
+    response = ask("What was the average attendance?", date="2026-03-12")
+    assert (response.json()["attended"], response.json()["expected_days"]) == (1, 2)
+    missing = ask("What was the average attendance?")
+    assert missing.headers["X-Attendance-Clarification"] == "missing_question_date"
+    total = ask("What were the total hours worked for 9-13 March 2026?").json()
+    assert total["outcome"] == "answered" and "69.20 hours" in total["answer"]
+    assert total["retrieval_mode"] == "structured" and len(total["citations"]) == 10
+    remote = ask("How many employees worked remotely on 9 March 2026?").json()
+    assert remote["outcome"] == "answered" and "1 distinct employee." in remote["answer"]
+    assert {row["employee_id"] for row in remote["citations"]} == {"E002"}
+    zero = ask("How many employees worked remotely on 12 March 2026?").json()
+    assert zero["outcome"] == "answered" and "0 distinct employees." in zero["answer"]
+    assert len(zero["citations"]) == 2
+    for question in (
+        "E002 average attendance for 9-13 March 2026",
+        "Who was present working overtime on 12 March 2026",
+        "What were the total hours worked for E101 for 9-13 March 2026",
+    ):
+        result = ask(question)
+        assert result.json()["outcome"] == "unavailable" and not result.json()["citations"]
+    api.close()
+
+
+def test_total_hours_does_not_invent_missing_or_conflicting_duration():
+    store, index, cache = _loaded()
+    caller = _context()
+    original = next(row for row in store.list_records(caller) if row.employee_id == "E002" and row.attendance_date == "2026-03-12")
+    store.save_document(caller, source_file="conflicting-hours.csv", checksum="different-hours",
+                        records=[original.model_copy(update={"source_file":"conflicting-hours.csv","total_hours": 7.25})])
+    result = answer_hybrid(store, cache, index, caller, {"ENT-ENG"}, "What were the total hours worked on 12 March 2026?")
+    assert result.outcome == "unavailable" and not result.citations

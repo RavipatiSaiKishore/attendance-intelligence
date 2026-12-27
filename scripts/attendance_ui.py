@@ -3,13 +3,17 @@
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 from uuid import UUID
 
 import httpx
 import streamlit as st
 
-from app.orchestration.chat_intent import clarification_prompt, combine_clarification, resolve_chat_question
+from app.orchestration.chat_intent import (
+    INTENT_WORDING, clarification_for_reason, clarification_prompt, combine_clarification, confirm_intent, resolve_chat_question,
+    resolve_clarification_reply, resolve_date_follow_up, resolve_evidence_follow_up, resolve_status_follow_up,
+)
 from app.orchestration.intent import classify_route
 
 ENTITIES = {
@@ -65,6 +69,8 @@ class AttendanceAPI:
             st.error(f"API returned HTTP {response.status_code}. {detail}")
             if request_id := error.get("request_id") or response.headers.get("x-request-id"):
                 st.text(f"Request ID: {request_id}")
+            if job_id := error.get("job_id"):
+                st.text(f"Job ID: {job_id}")
             return None
         return response
 
@@ -149,43 +155,92 @@ def attendance_chat(api, revision):
         with st.chat_message("user"):
             st.text(question)
         with st.chat_message("assistant"), st.spinner("Looking up attendance…"):
+            suggested_operation = None
+
             def classify(text, date_follow_up):
+                nonlocal suggested_operation
                 result = json_result(api.request("POST", "/query/intent", json={
                     **api.scope, "question": text, "filters": {"entity_id": api.scope["entity_id"]},
                 }, params={"date_follow_up": date_follow_up}))
-                return result.get("operation", "other") if result else "other"
+                operation = result.get("operation", "other") if result else "other"
+                if not date_follow_up and operation in INTENT_WORDING:
+                    suggested_operation = operation
+                return operation
 
             pending = st.session_state.pop("intent_clarification", None)
-            interpreted = combine_clarification(pending[0], question) if pending else question
-            resolved, threshold_context, clarification = resolve_chat_question(
-                interpreted, st.session_state.get("threshold_context"), classify,
-            )
-            if not clarification and classify_route(resolved) == "none":
-                original, attempts = pending or (question, 0)
-                if interpreted != question and interpreted != original:
-                    attempts = min(attempts, 1)
-                if attempts < 2:
-                    context_question = interpreted if interpreted != question else original
-                    st.session_state["intent_clarification"] = (context_question, attempts + 1)
-                    clarification = clarification_prompt(context_question, attempts + 1)
-                else:
-                    clarification = "I still need a specific attendance request to look up the records. Please start with the result you want and any date range."
+            if pending and len(pending) == 2:
+                pending = (*pending, "intent")
+            original, attempts, reason = pending or (question, 0, "intent")
+            previous = st.session_state.get("query_result")
+            clarification = None
+            interpreted = question
+            threshold_context = st.session_state.get("threshold_context")
+            if question.casefold().strip(" ?.!") in {"cancel", "start over", "new question", "reset"}:
+                threshold_context = None
+                clarification = "What attendance result would you like to look up?"
+            elif pending and reason.startswith("intent:") and question.casefold().strip(" ?.!") in {"yes", "correct", "yes please", "that one"}:
+                interpreted = confirm_intent(original, reason.removeprefix("intent:"))
+                reason = "intent"
+            elif pending and reason.startswith("intent:") and question.casefold().strip(" ?.!") in {"no", "no thanks"}:
+                interpreted = original
+                reason = "intent"
+                clarification = clarification_prompt(original, attempts + 1)
+            elif pending and not reason.startswith("intent") and classify_route(question) == "none":
+                interpreted = resolve_clarification_reply(original, question, reason)
+                if interpreted is None:
+                    interpreted = original
+                    clarification = clarification_for_reason(reason)
+            elif pending and reason.startswith("intent"):
+                interpreted = combine_clarification(original, question)
+                reason = "intent"
+            elif not pending and (not previous or previous[1].get("outcome") != "answered") and resolve_evidence_follow_up("", question) is not None:
+                clarification = "Which attendance result, employee, or date should I look up for source evidence?"
+            elif not pending and previous and previous[1].get("outcome") == "answered":
+                change_date = bool(re.match(r"^(?:what|how) about|^(?:change|update|set) ", question, re.I))
+                interpreted = (
+                    resolve_evidence_follow_up(previous[0], question)
+                    or resolve_status_follow_up(previous[0], question)
+                    or resolve_date_follow_up(previous[0], question, replace_existing=change_date)
+                    or (resolve_clarification_reply(previous[0], question, "unresolved_employee")
+                        if re.match(r"^(?:what|how) about |^for ", question, re.I) else None)
+                    or question
+                )
+
+            if clarification is None:
+                resolved, threshold_context, clarification = resolve_chat_question(
+                    interpreted, threshold_context if not pending or reason == "intent" else None, classify,
+                )
+                if not clarification and classify_route(resolved) == "none":
+                    clarification = clarification_prompt(interpreted, attempts + 1)
+            else:
+                resolved = interpreted
+
             if clarification:
-                if clarification == "Which would you like to see, highest or lowest attendance?":
-                    st.session_state["intent_clarification"] = (interpreted, 1)
+                if attempts >= 4:
+                    clarification = "Please start a fresh attendance question with the result and any date or employee you mean."
+                    threshold_context = None
+                elif threshold_context is None and question.casefold().strip(" ?.!") not in {"cancel", "start over", "new question", "reset"}:
+                    pending_reason = f"intent:{suggested_operation}" if suggested_operation else reason if pending else "intent"
+                    st.session_state["intent_clarification"] = (interpreted, attempts + 1, pending_reason)
                 st.session_state["threshold_context"] = threshold_context
                 answer = {"answer": clarification, "outcome": "needs_clarification"}
                 st.session_state.pop("query_result", None)
             else:
-                answer = json_result(api.request("POST", "/query", json={
+                response = api.request("POST", "/query", json={
                     **api.scope, "question": resolved, "filters": {"entity_id": api.scope["entity_id"]},
-                }))
-                if answer and answer.get("outcome") == "answered":
-                    st.session_state["threshold_context"] = threshold_context
-                elif threshold_context is None:
+                })
+                answer = json_result(response)
+                if answer is None:
+                    st.session_state.pop("query_result", None)
                     st.session_state.pop("threshold_context", None)
-                if answer is not None:
+                else:
+                    st.session_state["threshold_context"] = threshold_context if answer.get("outcome") == "answered" else None
                     st.session_state["query_result"] = (resolved, answer)
+                    if answer.get("outcome") == "unavailable":
+                        reason = response.headers.get("X-Attendance-Clarification", "")
+                        if prompt := clarification_for_reason(reason):
+                            st.session_state["intent_clarification"] = (resolved, attempts + 1, reason)
+                            answer = {**answer, "answer": f"{answer['answer']}\n{prompt}"}
             if answer is not None:
                 history.append((question, answer))
                 show_answer(answer)

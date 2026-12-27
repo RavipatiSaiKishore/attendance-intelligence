@@ -11,3 +11,7 @@ class IngestError(Exception):
 
 class IngestConflict(IngestError):
     """The upload would reuse evidence outside its original source scope."""
+
+
+class OCRUnavailable(IngestError):
+    """OCR could not complete because the inference engine was unavailable."""

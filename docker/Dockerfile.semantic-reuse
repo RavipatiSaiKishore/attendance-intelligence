@@ -1,0 +1,12 @@
+# Recovery build for an existing demo installation with unchanged Python dependencies.
+# The source directories replace the prior application's source at /srv.
+FROM attendance-demo-api:latest AS api
+WORKDIR /srv
+COPY pyproject.toml README.md ./
+COPY app ./app
+
+FROM attendance-demo-ui:latest AS ui
+WORKDIR /srv
+COPY pyproject.toml README.md ./
+COPY app ./app
+COPY scripts/attendance_ui.py ./scripts/attendance_ui.py

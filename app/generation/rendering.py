@@ -42,9 +42,8 @@ def render_presentation(
             if field == "status":
                 value = value.replace("_", " ")
             fields.append(f"{_FIELD_LABELS[field]} {value}")
-        lines.append(
-            f"{citation.employee_id} on {citation.attendance_date} ? {', '.join(fields)}. Source {reference}."
-        )
+        subject = f"{entry.employee_name} ({citation.employee_id})" if "status" in task.fields and entry.employee_name else citation.employee_id
+        lines.append(f"{subject} on {citation.attendance_date}: {', '.join(fields)}. Source {reference}.")
     if result.confidence == CONFIDENCE["limited"]:
         lines.append(LIMITED_SEARCH if "document_search_unavailable" in result.reasons else LIMITED_EVIDENCE)
     return replace(

@@ -12,14 +12,17 @@ import re
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
+from threading import Lock
 
 import numpy as np
 from PIL import Image, ImageOps
 from rapidocr_onnxruntime import RapidOCR
+from rapidocr_onnxruntime.utils.infer_engine import ONNXRuntimeError
 
 from app.domain.models import AttendanceRecord, RequestContext
-from app.ingestion.errors import IngestError
+from app.ingestion.errors import IngestError, OCRUnavailable
 from app.ingestion.fields import REVIEW_THRESHOLD, STATUS_MAP, TIME_TEXT
+from app.ingestion.limits import MAX_IMAGE_PIXELS
 
 MONTHS = {
     "january": 1,
@@ -41,6 +44,7 @@ SMUDGE_NOTE = (
     "and do not invent a check-out time."
 )
 _ENGINE: RapidOCR | None = None
+_OCR_LOCK = Lock()
 
 
 @dataclass(frozen=True)
@@ -59,70 +63,89 @@ def parse_attendance_image(
 ) -> list[AttendanceRecord]:
     label = source_file or path.as_posix()
     try:
-        image = Image.open(path).convert("RGB")
-    except OSError as exc:
-        raise IngestError(str(exc), source_file=label) from exc
+        with Image.open(path) as opened:
+            if opened.width * opened.height > MAX_IMAGE_PIXELS:
+                raise IngestError("attendance scan exceeds the image size limit", source_file=label)
+            image = opened.convert("RGB")
+    except (OSError, Image.DecompressionBombError):
+        raise IngestError("invalid attendance scan", source_file=label) from None
 
-    tokens = _read(image)
-    if not any("reception" in token.text.lower() for token in tokens):
-        raise IngestError("scan is not a reception register", source_file=label, source_page_or_row="page 1")
+    try:
+        tokens = _read(image)
+        if not any("reception" in token.text.lower() for token in tokens):
+            raise IngestError("scan is not a reception register", source_file=label, source_page_or_row="page 1")
 
-    attendance_date, date_score = _date(image, tokens)
-    if attendance_date is None:
-        raise IngestError("scan date could not be read", source_file=label, source_page_or_row="page 1")
+        attendance_date, date_score = _date(image, tokens)
+        if attendance_date is None:
+            raise IngestError("scan date could not be read", source_file=label, source_page_or_row="page 1")
 
-    rows = _rows(tokens)
-    if not rows:
-        raise IngestError("scan did not contain attendance lines", source_file=label, source_page_or_row="page 1")
+        rows = _rows(tokens)
+        if not rows:
+            raise IngestError("scan did not contain attendance lines", source_file=label, source_page_or_row="page 1")
 
-    records: list[AttendanceRecord] = []
-    for index, row in enumerate(rows, start=1):
-        records.append(
-            _record(
-                image=image,
-                row=row,
-                line_number=index,
-                attendance_date=attendance_date,
-                date_score=date_score,
-                context=context,
-                source_file=label,
+        records: list[AttendanceRecord] = []
+        for index, row in enumerate(rows, start=1):
+            records.append(
+                _record(
+                    image=image,
+                    row=row,
+                    line_number=index,
+                    attendance_date=attendance_date,
+                    date_score=date_score,
+                    context=context,
+                    source_file=label,
+                )
             )
-        )
-    return records
+        return records
+    except (ONNXRuntimeError, MemoryError):
+        raise OCRUnavailable("OCR inference could not complete; retry the scan or provide a smaller image", source_file=label) from None
 
 
 def _engine() -> RapidOCR:
     global _ENGINE
     if _ENGINE is None:
-        _ENGINE = RapidOCR()
+        _ENGINE = RapidOCR(intra_op_num_threads=1, inter_op_num_threads=1, det_limit_type="max")
     return _ENGINE
 
 
 def _read(image: Image.Image) -> list[Token]:
-    prepared = ImageOps.autocontrast(image.convert("L"))
-    prepared = prepared.resize((prepared.width * 2, prepared.height * 2), Image.Resampling.LANCZOS)
-    result, _elapsed = _engine()(np.array(prepared))
+    # The supported register's title, date and rows occupy the top 950 pixels.
+    # Preserve the original page recognition scale while omitting its footer.
+    prepared = ImageOps.autocontrast(image.convert("L")).crop((0, 0, image.width, min(image.height, 950)))
+    scale = min(2.0, 2000 / max(image.size))
+    width, height = max(1, round(prepared.width * scale)), max(1, round(prepared.height * scale))
+    x_scale, y_scale = width / prepared.width, height / prepared.height
+    prepared = prepared.resize((width, height), Image.Resampling.LANCZOS)
+    with _OCR_LOCK:
+        result, _elapsed = _engine()(np.array(prepared))
     tokens: list[Token] = []
     for box, text, score in result or []:
-        xs = [point[0] for point in box]
-        ys = [point[1] for point in box]
-        tokens.append(Token(text=str(text).strip(), score=float(score), x=min(xs) / 2, y=min(ys) / 2))
-    return [token for token in tokens if token.text]
+        x = min(point[0] for point in box) / x_scale
+        y = min(point[1] for point in box) / y_scale
+        if str(text).strip():
+            tokens.append(Token(text=str(text).strip(), score=float(score), x=x, y=y))
+    return tokens
 
 
-def _date(image: Image.Image, tokens: list[Token]) -> tuple[str | None, float]:
-    band = [token for token in tokens if 150 <= token.y <= 250]
-    crop_text, crop_score = _cell(image, (70, 160, 780, 270))
-    pieces = [*band, Token(crop_text, crop_score, 0, 200)]
-    words = " ".join(token.text for token in pieces)
+def _date_text(words: str) -> str | None:
     day_match = re.search(r"\b(\d{1,2})\b", words)
     month_match = re.search(r"\b(january|february|march|april|may|june|july|august|september|october|november|december)\b", words, re.I)
     year_match = re.search(r"\b(20\d{2})\b", words)
     if day_match is None or month_match is None or year_match is None:
-        return None, 0.0
-    found = date(int(year_match.group(1)), MONTHS[month_match.group(1).lower()], int(day_match.group(1)))
-    scores = [token.score for token in band] or [crop_score]
-    return found.isoformat(), min(scores)
+        return None
+    try:
+        return date(int(year_match.group(1)), MONTHS[month_match.group(1).lower()], int(day_match.group(1))).isoformat()
+    except ValueError:
+        return None
+
+
+def _date(image: Image.Image, tokens: list[Token]) -> tuple[str | None, float]:
+    band = [token for token in tokens if 150 <= token.y <= 250]
+    words = " ".join(token.text for token in band)
+    if found := _date_text(words):
+        return found, min(token.score for token in band)
+    crop_text, crop_score = _cell(image, (70, 160, 780, 270))
+    return _date_text(crop_text), crop_score
 
 
 def _rows(tokens: list[Token]) -> list[list[Token]]:
@@ -160,6 +183,8 @@ def _record(
     top = min(token.y for token in row) - 15
     bottom = max(token.y for token in row) + 55
     employee_id, id_score, id_corrected = _employee_id(image, row, line_number)
+    if id_corrected and id_score < REVIEW_THRESHOLD:
+        employee_id = "unreadable"
     # Status is a separate column and its OCR box can start just left of x=520.
     name, name_score = _join(row, 180, 500)
     if not name:
@@ -224,7 +249,9 @@ def _employee_id(image: Image.Image, row: list[Token], line_number: int) -> tupl
     found = _best_id([text], score)
     if found is not None and not found[2]:
         return found
-    box = ID_BOXES[min(line_number, len(ID_BOXES)) - 1]
+    if line_number > len(ID_BOXES):
+        return "unreadable", 0.0, False
+    box = ID_BOXES[line_number - 1]
     cell_text, cell_score = _cell(image, box)
     binary_text, binary_score = _cell(image, box, threshold=140)
     for candidate, candidate_score in ((cell_text, cell_score), (binary_text, binary_score), (text, score)):
@@ -325,7 +352,8 @@ def _cell(
         crop = crop.point(lambda pixel: 0 if pixel < threshold else 255)
     crop = ImageOps.autocontrast(crop)
     crop = crop.resize((crop.width * 3, crop.height * 3), Image.Resampling.LANCZOS)
-    result, _elapsed = _engine()(np.array(crop))
+    with _OCR_LOCK:
+        result, _elapsed = _engine()(np.array(crop))
     if not result:
         return "", 0.0
     pieces = sorted(result, key=lambda item: min(point[0] for point in item[0]))

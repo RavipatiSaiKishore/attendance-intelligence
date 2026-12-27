@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from app.domain.models import AttendanceRecord, RequestContext
+from app.domain.concepts import FIELD_PATTERNS, normalize_status_phrases
 from app.retrieval.confidence import CONFIDENCE
 from app.retrieval.contracts import Reason, RetrievalSource
 from app.retrieval.evidence import chunk_citation, valid_day
@@ -26,16 +27,10 @@ _STOP = set("""
     please show give me find provide cite the a an is was were be had has on in for of to through
     and or where record records came from source sources evidence citation citations attendance
     who what which department departments employee employees id as with using supporting about
-    during that this average highest lowest count percentage rate work working day days
+    during that this average highest lowest count percentage rate work working day days all every each
     january february march april may june july august september october november december
 """.split())
-_FIELDS = {
-    "check_in": re.compile(r"\bcheck[-\s]*in\b|\barriv(?:al|e|ed)\b"),
-    "check_out": re.compile(r"\bcheck[-\s]*out\b|\bdepart(?:ure|ed)?\b"),
-    "total_hours": re.compile(r"\b(?:total\s+hours|hours\s+worked|working\s+hours)\b"),
-    "department": re.compile(r"\b(?:which|what)\s+department\b"),
-    "employee_name": re.compile(r"\bemployee(?:'s)?\s+name\b"),
-}
+_FIELDS = FIELD_PATTERNS
 
 
 @dataclass(frozen=True)
@@ -50,6 +45,7 @@ class Selection:
     candidates: tuple[Candidate, ...] = ()
     confidence: float = CONFIDENCE["unavailable"]
     reason: Reason | None = None
+    complete: bool = True
 
 
 def attendance_key(record: AttendanceRecord) -> tuple[str, str, str]:
@@ -67,7 +63,7 @@ def group_attendance(
 
 
 def _terms(value: str) -> set[str]:
-    return set(_TOKEN.findall(re.sub(r"\bwork(?:ing)?[-\s]+from[-\s]+home\b", "workfromhome", value.casefold())))
+    return set(_TOKEN.findall(re.sub(r"\bwfh\b", "workfromhome", normalize_status_phrases(value).casefold())))
 
 
 def _field_value(value):
@@ -131,6 +127,7 @@ def question_requirements(
     for name in fields:
         raw_terms = _FIELDS[name].sub(" ", raw_terms)
     terms = _terms(raw_terms) - _STOP
+    terms -= {"staff", "worker", "workers", "did", "were", "who"}
     if fields:
         terms.discard("time")
     terms -= set().union(*(_terms(name) for name in question.names))
@@ -140,13 +137,19 @@ def question_requirements(
     return (*fields, "attendance_status") if require_status else fields, requested_statuses, terms
 
 
-def _projected_field(chunk: StoredChunk, field: str):
+def _projected_field(chunk: StoredChunk | AttendanceRecord, field: str):
     value = getattr(chunk, field)
     if field in {"department", "employee_name"}:
         return approved_label(value)
     if field in {"check_in", "check_out"}:
         return approved_clock(value)
     return _field_value(value)
+
+
+def _record_terms(record) -> set[str]:
+    status = record.attendance_status if isinstance(record, StoredChunk) else record.status
+    return _terms(" ".join(filter(None, (approved_label(record.employee_name), approved_label(record.department),
+                                            status, approved_label(record.employee_id)))))
 
 
 def assess_document(
@@ -156,6 +159,7 @@ def assess_document(
     question: SearchQuestion,
     candidates: Collection[Candidate],
     targets: tuple[str, ...],
+    *, complete_status_roster: bool = False,
 ) -> Selection:
     fields, requested_statuses, terms = question_requirements(question, targets)
     require_status = "attendance_status" in fields
@@ -195,12 +199,11 @@ def assess_document(
         status = (chunk.attendance_status or "").replace("_", "")
         if (require_status and not status) or (requested_statuses and status not in requested_statuses):
             continue
-        content = _terms(" ".join(filter(None, (
-            approved_label(chunk.employee_name), approved_label(chunk.department), chunk.attendance_status, approved_label(chunk.employee_id),
-        ))))
+        content = _record_terms(chunk)
         coverage = len(terms & content)
-        # All terms for one or two words, then at least two thirds of longer requests.
-        if terms and coverage < math.ceil(len(terms) * 2 / 3):
+        # Explicit employee, status, and field constraints must all be supported.
+        if terms and coverage < (len(terms) if requested_statuses or targets or fields or require_status
+                                 else math.ceil(len(terms) * 2 / 3)):
             continue
         ranked.append(candidate)
         vector_rank = candidate.vector_rank if candidate.vector_rank is not None else math.inf
@@ -217,6 +220,19 @@ def assess_document(
         return Selection(reason="insufficient_relevance")
     if set(targets) - {item.chunk.employee_id for item in selected}:
         return Selection(reason="incomplete_coverage")
+    complete = True
+    if complete_status_roster:
+        window = question.window or ("0001-01-01", "9999-12-31")
+        expected = {attendance_key(entry.record) for entry in store.scoped_attendance(scope, entities, window)
+                    if (not requested_statuses or (entry.record.status or "").replace("_", "") in requested_statuses)
+                    and (not targets or entry.record.employee_id in targets)
+                    and (targets or requested_statuses or all(_projected_field(entry.record, field) is not None for field in fields))
+                    and terms <= _record_terms(entry.record)}
+        covered = {(item.chunk.entity_id, item.chunk.employee_id, chunk_citation(item.chunk).attendance_date) for item in selected}
+        if expected - covered:
+            if requested_statuses or targets or fields or require_status or re.search(r"\b(?:all|every)\b", question.text, re.I):
+                return Selection(reason="incomplete_coverage")
+            complete = False
 
     # Check canonical peers beyond candidate caps so another source cannot hide a conflict.
     keys = {
@@ -250,4 +266,4 @@ def assess_document(
         for target in targets
     )
     high = exact and all(item.chunk.extraction_confidence >= 0.8 for item in selected)
-    return Selection(selected, CONFIDENCE["high" if high else "limited"])
+    return Selection(selected, CONFIDENCE["high" if high else "limited"], complete=complete)

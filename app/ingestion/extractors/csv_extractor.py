@@ -13,6 +13,7 @@ from pathlib import Path
 from app.domain.models import AttendanceRecord, RequestContext
 from app.ingestion.errors import IngestError
 from app.ingestion.fields import as_iso_date, build_record
+from app.ingestion.limits import MAX_RECORDS_PER_FILE
 
 REQUIRED_COLUMNS = (
     "date",
@@ -40,6 +41,8 @@ def parse_attendance_csv(
 
     reader = csv.DictReader(io.StringIO(text))
     fieldnames = [name.strip().lower() for name in (reader.fieldnames or [])]
+    if len(fieldnames) != len(set(fieldnames)):
+        raise IngestError("duplicate attendance column", source_file=label, source_page_or_row="row 1")
     missing = [column for column in REQUIRED_COLUMNS if column not in fieldnames]
     if missing:
         raise IngestError(
@@ -50,6 +53,10 @@ def parse_attendance_csv(
 
     records: list[AttendanceRecord] = []
     for row_number, raw in enumerate(reader, start=2):
+        if len(records) >= MAX_RECORDS_PER_FILE:
+            raise IngestError("attendance file exceeds the record limit", source_file=label)
+        if None in raw or any(value is None for value in raw.values()):
+            raise IngestError("CSV row does not match the header", source_file=label, source_page_or_row=f"row {row_number}")
         row = {(key or "").strip().lower(): (value or "") for key, value in raw.items()}
         location = f"row {row_number}"
         records.append(

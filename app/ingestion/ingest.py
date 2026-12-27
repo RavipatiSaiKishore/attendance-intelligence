@@ -6,7 +6,7 @@ import hashlib
 from csv import Error as CsvError
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
-from zipfile import BadZipFile
+from zipfile import BadZipFile, ZipFile
 
 from docx.opc.exceptions import PackageNotFoundError
 from lxml.etree import XMLSyntaxError
@@ -17,6 +17,7 @@ from pypdf.errors import PdfReadError
 from app.domain.models import AttendanceRecord, RequestContext
 
 from app.ingestion.errors import IngestError
+from app.ingestion.limits import MAX_ARCHIVE_BYTES, MAX_ARCHIVE_MEMBERS, MAX_RECORDS_PER_FILE, MAX_UPLOAD_BYTES
 from app.ingestion.extractors.csv_extractor import parse_attendance_csv
 from app.ingestion.extractors.docx_extractor import parse_attendance_docx
 from app.ingestion.extractors.pdf_extractor import parse_attendance_pdf
@@ -60,6 +61,8 @@ def ingest_file(
         raise IngestError(f"unsupported file type {path.suffix}", source_file=path.name)
     source_file = _source_label(path, root)
     try:
+        if path.stat().st_size > MAX_UPLOAD_BYTES:
+            raise IngestError("attendance file exceeds the upload limit", source_file=source_file)
         checksum = hashlib.sha256(path.read_bytes()).hexdigest()
     except OSError:
         raise IngestError("could not read attendance file", source_file=source_file) from None
@@ -75,11 +78,20 @@ def ingest_file(
         )
 
     try:
+        if path.suffix.lower() in {".xlsx", ".docx"}:
+            with ZipFile(path) as archive:
+                entries = archive.infolist()
+                if len(entries) > MAX_ARCHIVE_MEMBERS or sum(entry.file_size for entry in entries) > MAX_ARCHIVE_BYTES:
+                    raise IngestError("attendance archive exceeds the expanded size limit", source_file=source_file)
+                if any(entry.flag_bits & 1 for entry in entries):
+                    raise IngestError("encrypted attendance archive is unsupported", source_file=source_file)
         records = parser(path, context, source_file=source_file)
     except UnicodeError:
         raise IngestError("invalid attendance file encoding", source_file=source_file) from None
     except (BadZipFile, CsvError, InvalidFileException, PackageNotFoundError, PdfReadError, XMLSyntaxError):
         raise IngestError("invalid attendance file content", source_file=source_file) from None
+    if len(records) > MAX_RECORDS_PER_FILE:
+        raise IngestError("attendance file exceeds the record limit", source_file=source_file)
     saved = store.save_document(
         context,
         source_file=source_file,

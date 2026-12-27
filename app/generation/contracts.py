@@ -13,6 +13,13 @@ DEFAULT_PROMPT_VERSION = "attendance-v1"
 class ProviderUnavailable(RuntimeError):
     """A known provider failure with no raw transport or model details."""
 
+    def __init__(self, message: str = "", *, code: str | None = None):
+        self.code = code if code in {
+            "http_400", "http_401", "http_403", "http_429", "http_5xx", "http_other",
+            "deadline", "transport", "response_too_large", "invalid_envelope",
+        } else None
+        super().__init__(message)
+
 
 class TransientProviderFailure(ProviderUnavailable):
     """A transport or dependency failure that permits a configured failover."""
@@ -20,6 +27,14 @@ class TransientProviderFailure(ProviderUnavailable):
 
 class ProviderRateLimited(TransientProviderFailure):
     """The provider rejected the attempt because of rate limiting."""
+
+
+class ProviderSkipped(ProviderUnavailable):
+    """A shared provider gate refused dispatch before an HTTP request."""
+
+    def __init__(self, reason: Literal["busy", "cooldown", "rejected", "deadline"]):
+        self.reason = reason
+        super().__init__(reason)
 
 
 @dataclass(frozen=True)
@@ -36,6 +51,7 @@ class ProviderRequest:
     task: GenerationTask
     evidence_json: str
     prompt_version: str = DEFAULT_PROMPT_VERSION
+    subject_aliases: tuple[tuple[str, str], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -43,6 +59,8 @@ class ProviderResponse:
     """Bounded, untrusted provider text. The boundary grants no validation status."""
 
     text: str
+    prompt_tokens: int | None = None
+    completion_tokens: int | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.text, str) or not self.text.strip():

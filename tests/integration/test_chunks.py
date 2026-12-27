@@ -472,3 +472,62 @@ def _blank_record() -> AttendanceRecord:
         module="attendance",
         classification="internal",
     )
+
+
+@pytest.mark.parametrize("duration", ["NaN", "Infinity", "-1", "24.01"])
+def test_invalid_daily_hours_reject_upload_without_replacing_active_records(tmp_path, duration):
+    path = tmp_path / "hours.csv"
+    text = ENGINEERING.read_text(encoding="utf-8")
+    path.write_text(text, encoding="utf-8")
+    store = MetadataStore()
+    first = ingest_file(store, path, context(), root=tmp_path)
+    path.write_text(text.replace("8.95", duration, 1), encoding="utf-8")
+    with pytest.raises(IngestError, match="finite daily duration"):
+        ingest_file(store, path, context(), root=tmp_path)
+    assert store.count_records(context()) == first.record_count
+
+
+def test_duplicate_columns_and_truncated_csv_are_rejected(tmp_path):
+    path = tmp_path / "ambiguous.csv"
+    original = ENGINEERING.read_text(encoding="utf-8")
+    for text in (original.replace("total_hours", "status", 1),
+                 original.replace(",8.95", "", 1)):
+        path.write_text(text, encoding="utf-8")
+        store = MetadataStore()
+        with pytest.raises(IngestError, match="duplicate attendance column|does not match the header"):
+            ingest_file(store, path, context(), root=tmp_path)
+        assert store.count_records(context()) == 0
+
+
+def test_multi_page_pdf_and_multi_table_docx_preserve_source_locations(tmp_path):
+    from pypdf import PdfReader, PdfWriter
+    from docx import Document
+
+    store = MetadataStore()
+    source = ROOT / "sample_data/pdf/tenant_a_facilities_week.pdf"
+    pdf = tmp_path / "two-pages.pdf"
+    writer = PdfWriter()
+    reader = PdfReader(source)
+    writer.add_page(reader.pages[0])
+    writer.add_page(reader.pages[0])
+    with pdf.open("wb") as target:
+        writer.write(target)
+    result = ingest_file(store, pdf, context(entity_id="ENT-FAC"), root=tmp_path)
+    rows = store.list_records(context(entity_id="ENT-FAC"))
+    assert result.record_count == len(rows)
+    assert {row.source_page_or_row.split(",")[0] for row in rows} == {"page 1", "page 2"}
+
+    path = tmp_path / "two-tables.docx"
+    doc = Document()
+    for employee in ("E001", "E002"):
+        table = doc.add_table(rows=2, cols=5)
+        for cell, value in zip(table.rows[0].cells, ("Date","ID","Employee","Department","Status")):
+            cell.text = value
+        for cell, value in zip(table.rows[1].cells, ("2026-03-12",employee,"Synthetic Employee","People Ops","Present")):
+            cell.text = value
+    doc.save(path)
+    result = ingest_file(store, path, context(entity_id="ENT-HR"), root=tmp_path)
+    assert result.record_count == 2
+    assert {row.source_page_or_row for row in store.list_records(context(entity_id="ENT-HR"), allowed_entities={"ENT-HR"})} == {
+        "page 1, table row 2", "table 2, row 2",
+    }

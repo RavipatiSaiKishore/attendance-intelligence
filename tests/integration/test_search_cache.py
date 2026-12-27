@@ -229,3 +229,50 @@ def _count_method(owner: object, name: str) -> dict[str, int]:
 
 def json_dump(cache: MemorySearchCache) -> str:
     return str(cache._entries)
+
+
+def test_legacy_repair_invalidates_cached_ranking(monkeypatch):
+    store = _loaded_store()
+    caller = context()
+    index = VectorIndex(QdrantClient(location=":memory:"))
+    cache = MemorySearchCache()
+    result = ingest_file(store, ENGINEERING, caller, root=ROOT)
+    index.index_document(store, caller, result.document_id, [])
+    calls = _count_method(index, "search_similar")
+    first = cached_vector_search(cache, index, store, caller, TENANT_A_ENTITIES, "Arun Mehta")
+    assert first
+    assert cached_vector_search(cache, index, store, caller, TENANT_A_ENTITIES, "Arun Mehta") == first
+    index.client.delete(collection_name=index.collection, points_selector=[first[0].id])
+    index.retry_document(store, caller, result.document_id)
+    assert cached_vector_search(cache, index, store, caller, TENANT_A_ENTITIES, "Arun Mehta")
+    assert calls["n"] == 2
+
+
+@pytest.mark.parametrize("payload", [b'[' + b'[' * 2000, b'["duplicate", "duplicate"]', b'x' * 32769])
+def test_malformed_redis_cache_entry_is_a_safe_miss(payload):
+    class RedisStub:
+        def get(self, key):
+            return payload
+    assert RedisSearchCache(RedisStub()).get("hashed-key") is None
+
+
+def test_repeated_provider_failure_is_skipped_only_within_same_request(monkeypatch):
+    from app.retrieval.telemetry import query_trace
+    from app.stores.vector.index import IndexFailure
+
+    store = _loaded_store()
+    caller = context()
+    index = VectorIndex(QdrantClient(location=":memory:"))
+    index.backfill_scope(store, caller, TENANT_A_ENTITIES)
+    cache = MemorySearchCache()
+    attempts = []
+    def fail(*args, **kwargs):
+        attempts.append(1)
+        raise IndexFailure("embedding credits exhausted")
+    monkeypatch.setattr(index, "search_similar", fail)
+    for _ in range(2):
+        with query_trace(90):
+            for _ in range(2):
+                with pytest.raises(IndexFailure, match="credits exhausted"):
+                    cached_vector_search(cache, index, store, caller, TENANT_A_ENTITIES, "arrival")
+    assert len(attempts) == 2

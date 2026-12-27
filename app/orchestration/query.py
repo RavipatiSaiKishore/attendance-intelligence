@@ -10,6 +10,8 @@ import re
 from collections.abc import Collection
 from datetime import date
 from fractions import Fraction
+from decimal import Decimal
+from math import isfinite
 from typing import Literal
 
 from pydantic import BaseModel, Field, PrivateAttr
@@ -20,6 +22,7 @@ from app.orchestration.intent import (
     STATUS_LABELS, has_negated_attendance, question_tokens, requested_statuses, structured_intent,
 )
 from app.retrieval.confidence import CONFIDENCE, CONFLICTING_EVIDENCE
+from app.domain.concepts import normalize_status_phrases, unsupported_status_clause
 from app.retrieval.contracts import Citation as Citation
 from app.retrieval.contracts import Reason
 from app.retrieval.evidence import record_citation, unique_citations
@@ -117,8 +120,8 @@ def answer_question(
     employee_ranking = kind == "highest_employee" or (
         kind == "lowest" and bool(tokens & {"employee", "employees", "staff", "who"})
     )
-    all_dates = (kind == "employee_threshold" or employee_ranking) and bool(ALL_DATES.search(question))
-    status_lookup = kind == "status_lookup"
+    all_dates = (kind in {"employee_threshold", "average", "total_hours", "highest_department", "lowest"} or employee_ranking) and bool(ALL_DATES.search(question))
+    status_lookup = kind in {"status_lookup", "count_status"}
     statuses = requested_statuses(tokens) if status_lookup else set()
     if statuses and statuses <= NON_ATTENDANCE_STATUSES:
         statuses = {"absent"}
@@ -127,7 +130,7 @@ def answer_question(
     department = None
     scope_question = question
     cutoff = None
-    if kind == "employee_threshold" or employee_ranking or status_lookup:
+    if kind in {"employee_threshold", "average", "present_on", "count_present", "total_hours"} or employee_ranking or status_lookup:
         scope_question, department = split_threshold_department(question)
         scope_question = THRESHOLD_DATE_TYPO.sub("from", scope_question)
     comparison = "below"
@@ -144,14 +147,19 @@ def answer_question(
     daily = kind in {"present_on", "count_present"}
     if question_dates is not None:
         parsed, uses_range = question_dates
-        window = parsed if ranking or status_lookup or uses_range != daily else None
-    elif ranking or status_lookup:
+        window = parsed if ranking or status_lookup or kind in {"average", "total_hours"} or uses_range != daily else None
+    elif ranking or status_lookup or kind in {"average", "total_hours"}:
         window = extract_question_window(question)
     elif daily:
         day = _single_day(question)
         window = (day, day) if day else None
     else:
         window = _range(question)
+    # An explicit API date filter can supply a missing date or narrow a daily query.
+    if on_date is not None and window is None and (
+        question_dates is None or question_dates[0] is None or daily
+    ):
+        window = (on_date, on_date)
     if entity_filter:
         answer_context = context.model_copy(update={"entity_id": entity_filter})
     else:
@@ -160,14 +168,18 @@ def answer_question(
         answer = _unavailable(answer_context, "Negated attendance questions are unsupported.")
         answer._reason = "unsupported_constraint"
         return answer
+    if unsupported_status_clause(question) and kind in {"status_lookup", "present_on", "count_present"}:
+        return _unavailable(answer_context, "Ask for one supported attendance status and date range.")
     if employee_ranking and tokens & {"highest", "best"} and tokens & {"lowest", "worst"}:
         return _unavailable(answer_context, "Choose either highest or lowest attendance for this query.")
     restricted_question = ALL_DATES.sub("", scope_question) if all_dates or status_lookup else scope_question
     if status_lookup:
-        restricted_question = re.sub(r"(?i)\bfrom\s+home\b", "WFH", restricted_question)
+        restricted_question = normalize_status_phrases(restricted_question)
+        if unsupported_status_clause(question):
+            return _unavailable(answer_context, "Ask for one supported attendance status and date range.")
         if status not in STATUS_LABELS:
             return _unavailable(answer_context, "Which single attendance status should I look up?")
-        if tokens & {"many", "count", "except", "excluding", "without", "not", "never", "since", "during"}:
+        if tokens & {"except", "excluding", "without", "not", "never", "since", "during"}:
             return _unavailable(answer_context, "Ask for employees with one status and optionally a date or date range.")
     if not coverage and has_unsupported_calculation_scope(restricted_question, department):
         answer = _unavailable(answer_context, "The attendance restriction is unsupported. Use an authorized entity, a supported department phrase, or a date filter.")
@@ -186,12 +198,10 @@ def answer_question(
     if employee_ranking and department is None and tokens & {"department", "departments"}:
         return _unavailable(answer_context, "Should I rank employees or departments? Ask again with one group and a date range.")
     if window is None:
-        if ranking:
-            return _unavailable(
-                answer_context, "Please ask again with a date range, such as 9-13 March 2026, or a single date.",
-            )
-        dates = "a date, such as 12 March 2026" if daily else "a date range, such as 9-13 March 2026"
-        return _unavailable(answer_context, f"Please ask again with {dates}.")
+        dates = "a date, such as 12 March 2026" if daily else "a date range, such as 9-13 March 2026, or a single date"
+        answer = _unavailable(answer_context, f"Please ask again with {dates}.")
+        answer._reason = "invalid_question_date" if daily and question_dates and question_dates[1] else "missing_question_date"
+        return answer
 
     entities = None if allowed_entities is None else frozenset(
         entity.strip() for entity in allowed_entities if entity.strip()
@@ -228,10 +238,10 @@ def answer_question(
             return unavailable
         representative = group[0].record
         if status_lookup:
-            if representative.status not in matching_statuses:
+            if kind != "count_status" and representative.status not in matching_statuses:
                 continue
         elif (kind == "present_on" and representative.status not in ATTENDED) or (
-            not daily and representative.status not in EXPECTED
+            not daily and kind != "total_hours" and representative.status not in EXPECTED
         ):
             continue
         sources = [
@@ -242,8 +252,23 @@ def answer_question(
             return _unavailable(answer_context, "The attendance result has insufficient source references.")
         citeable[key] = sources
         records.append(sources[0].record)
-    if status_lookup:
+    if (all_dates or (status_lookup and window == (date.min.isoformat(), date.max.isoformat()))) and scoped:
+        dates = [entry.record.attendance_date for entry in scoped]
+        window = min(dates), max(dates)
+    if kind == "count_status":
+        if not records:
+            return _unavailable(answer_context, "No confirmed attendance records were found for the selected dates.")
+        label = "absent, on leave, or on holiday" if status == "absent" else STATUS_LABELS[status].lower()
+        matched = [row for row in records if row.status in matching_statuses]
+        count = len({(row.entity_id, row.employee_id) for row in matched})
+        answer = _answered(
+            answer_context, answer=f"Employees {label} from {window[0]} to {window[1]}: {count} distinct employee{'s' if count != 1 else ''}.",
+            records=matched or records,
+        )
+    elif status_lookup:
         answer = _status_answer(answer_context, records, status)
+    elif kind == "total_hours":
+        answer = _total_hours(answer_context, records, window)
     elif daily:
         answer = _present_on(answer_context, records, window[0], count_only=kind == "count_present")
     elif kind == "average":
@@ -308,6 +333,17 @@ def _date_coverage(
     return result
 
 
+_CALCULATION_WORDS = frozenset("""
+    a an the please show give find share with me tell list name provide get calculate compute
+    what which who how many count number total employee employees staff people person persons worker workers department departments
+    attendance percentage percent rate average highest lowest best worst good bad poor high low below above under over
+    less more greater higher lower than minimum least equal exactly at or and to of was were is are had have has
+    been did do on for from in during between all available dates date range period this that those each
+    present absent leave holiday wfh work worked working home hours hour sum record records data report
+    thanks thank you can could would want know need form our overall recorded confirmed combined s
+""".split())
+
+
 def has_unsupported_calculation_scope(question: str, department: str | None) -> bool:
     if department is not None and question_tokens(MINIMUM_PERCENT.sub("", question)) & {
         "department", "departments", "not", "without", "or",
@@ -333,10 +369,13 @@ def _has_unsupported_text_scope(question: str) -> bool:
         remainder = pattern.sub(" ", remainder)
     for clause in re.split(r"[?;.!]", remainder):
         calculation = _PERIOD_SUFFIX.sub("", _DOCUMENT_CLAUSE.split(clause, maxsplit=1)[0])
-        if (
-            (structured_intent(question_tokens(calculation)) or _SCOPE_CLAUSE.match(calculation))
-            and _TEXT_SCOPE.search(calculation)
-        ):
+        tokens = question_tokens(calculation)
+        if (structured_intent(tokens) or _SCOPE_CLAUSE.match(calculation)) and _TEXT_SCOPE.search(calculation):
+            return True
+        # A supported operation must not silently ignore an employee, condition, or other
+        # qualifier embedded in the calculation clause. Separate source requests are
+        # evaluated by the document leg.
+        if structured_intent(tokens) and {word for word in tokens if not word.isdecimal()} - _CALCULATION_WORDS:
             return True
     return False
 
@@ -346,6 +385,8 @@ def _calculation_facts(record: AttendanceRecord, kind: str, *, status: str | Non
         if record.status == status or (status == "absent" and record.status in NON_ATTENDANCE_STATUSES):
             return record.status, record.employee_name, record.department
         return (False,)
+    if kind == "total_hours":
+        return (record.status in ATTENDED, record.total_hours if record.status in ATTENDED else None)
     if kind == "count_present":
         return (record.status in ATTENDED,)
     if kind == "present_on":
@@ -365,11 +406,13 @@ def _status_answer(context: RequestContext, records: list[AttendanceRecord], sta
     for row in records:
         employees.setdefault((row.entity_id, row.employee_id), []).append(row)
     lines = [label]
-    for (_, employee_id), rows in sorted(employees.items()):
+    for (entity_id, employee_id), rows in sorted(employees.items()):
         names = {approved_label(row.employee_name) for row in rows}
         name = next(iter(names)) if len(names) == 1 else None
         identifier = approved_label(employee_id) or "[redacted]"
         employee = f"{name} ({identifier})" if name else identifier
+        if sum(key[1] == employee_id for key in employees) > 1:
+            employee += f" [{approved_label(entity_id) or '[redacted]'}]"
         dates = ", ".join(sorted({
             f"{row.attendance_date} ({STATUS_LABELS[row.status]})" if status == "absent" else row.attendance_date
             for row in rows
@@ -383,20 +426,22 @@ def _present_on(
 ) -> QueryAnswer:
     matched = [row for row in records if row.attendance_date == day and row.status in ATTENDED]
     if count_only and records:
-        count = len({row.employee_id for row in matched})
+        count = len(matched)
         label = "employee" if count == 1 else "employees"
         return _answered(
             context, answer=f"Present on {day}: {count} {label}.", records=records,
-            present_employee_ids=sorted({row.employee_id for row in matched}),
+            present_employee_ids=sorted(row.employee_id for row in matched),
         )
     if not matched:
         return _unavailable(context, f"No confirmed attendance evidence for {day}.")
-    matched.sort(key=lambda row: row.employee_id)
+    matched.sort(key=lambda row: (row.employee_id, row.entity_id))
     names = ", ".join(
         f"{approved_label(row.employee_id) or '[redacted]'} "
         f"{approved_label(row.employee_name) or '[redacted]'} "
         f"({approved_label(row.department) or '[redacted]'})"
         + (" (WFH)" if row.status == "work_from_home" else "")
+        + (f" [{approved_label(row.entity_id) or '[redacted]'}]"
+           if sum(other.employee_id == row.employee_id for other in matched) > 1 else "")
         for row in matched
     )
     return _answered(
@@ -405,6 +450,17 @@ def _present_on(
         records=matched,
         present_employee_ids=[row.employee_id for row in matched],
     )
+
+
+def _total_hours(context: RequestContext, records: list[AttendanceRecord], window: tuple[str, str]) -> QueryAnswer:
+    if not records:
+        return _unavailable(context, "No confirmed attendance records were found for the selected dates.")
+    attended = [row for row in records if row.status in ATTENDED]
+    if any(row.total_hours is None or not isfinite(row.total_hours) or not 0 <= row.total_hours <= 24 for row in attended):
+        return _unavailable(context, "Some confirmed attended days have missing or invalid hours. The total requires source review.")
+    total = sum((Decimal(str(row.total_hours)) for row in attended), Decimal(0))
+    return _answered(context, answer=f"Total hours worked from {window[0]} to {window[1]}: {total:.2f} hours across {len(attended)} attended employee-days.",
+                     records=records)
 
 
 def _average(context: RequestContext, records: list[AttendanceRecord], window: tuple[str, str]) -> QueryAnswer:

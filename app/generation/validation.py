@@ -2,6 +2,7 @@
 
 import json
 import math
+import re
 from dataclasses import dataclass
 from typing import Annotated, Literal, get_args
 
@@ -65,7 +66,7 @@ def _reject_constant(_value: str):
     raise ValueError("Nonfinite JSON constant.")
 
 
-VALIDATION_VERSION = "claims-v2"
+VALIDATION_VERSION = "claims-v3"
 ValidationReason = Literal[
     "not_attempted", "no_output", "accepted", "abstained", "invalid_schema",
     "unknown_citation", "unsupported_claim", "incomplete_coverage",
@@ -114,14 +115,31 @@ def check_response(
         or tuple(approved) != coverage.citation_ids
     ):
         return ValidationDecision("unknown_citation")
+    aliases = dict(issued.subject_aliases)
+    if issued.subject_aliases and (len(aliases) != len(issued.subject_aliases) or set(aliases) != set(approved)):
+        return ValidationDecision("unsupported_claim")
+    subjects = {}
     for citation_id, values in approved.items():
         entry = sources.get(citation_id)
-        if entry is None or values != {
+        if entry is None:
+            return ValidationDecision("unsupported_claim")
+        expected = {
             "employee_id": entry.employee_id,
             "attendance_date": entry.attendance_date,
             **{field: getattr(entry, field) for field in issued.task.fields},
-        }:
+        }
+        if aliases:
+            alias = aliases[citation_id]
+            identity = (entry.entity_id, entry.employee_id)
+            if not re.fullmatch(r"S\d{3}", alias) or subjects.setdefault(identity, alias) != alias:
+                return ValidationDecision("unsupported_claim")
+            expected["employee_id"] = alias
+            if "employee_name" in expected:
+                expected["employee_name"] = alias
+        if values != expected:
             return ValidationDecision("unsupported_claim")
+    if aliases and len(set(subjects.values())) != len(subjects):
+        return ValidationDecision("unsupported_claim")
     entries: dict[str, EvidenceEntry] = {}
     for claim in claims:
         if not set(claim.citation_ids).issubset(approved) or not result.evidence_pack.permits_citations(claim.citation_ids):
@@ -141,8 +159,8 @@ def check_response(
             entries.setdefault(entry.citation_id, entry)
     # Preserve each approved combination of subject, day and requested values.
     # An equivalent row can support coverage without forcing redundant citations.
-    required = {tuple(facts.items()) for facts in approved.values()}
-    covered = {tuple(approved[citation_id].items()) for citation_id in entries}
+    required = {(sources[citation_id].entity_id, tuple(facts.items())) for citation_id, facts in approved.items()}
+    covered = {(sources[citation_id].entity_id, tuple(approved[citation_id].items())) for citation_id in entries}
     if required != covered:
         return ValidationDecision("incomplete_coverage")
     return ValidationDecision("accepted", VerifiedPresentation(tuple(entries.values())))

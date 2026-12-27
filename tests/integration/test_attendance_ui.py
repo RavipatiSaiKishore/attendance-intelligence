@@ -118,6 +118,17 @@ def test_streamlit_assessment_workflow(tmp_path, monkeypatch):
             assert actual_extension == extension and content.startswith(signature)
             assert ui.get("download_button")
 
+        ui.chat_input[0].set_value("Who worked remotely?").run()
+        _, remote = ui.session_state["query_result"]
+        assert {item["attendance_date"] for item in remote["citations"]} == {"2026-03-09", "2026-03-13"}
+        ui.chat_input[0].set_value("9 March 2026").run()
+        resolved, remote = ui.session_state["query_result"]
+        assert "worked remotely" in resolved and {item["attendance_date"] for item in remote["citations"]} == {"2026-03-09"}
+        ui.chat_input[0].set_value("for Arun Mehta").run()
+        _, remote = ui.session_state["query_result"]
+        assert remote["retrieval_mode"] == "document" and remote["outcome"] == "answered"
+        assert {(item["employee_id"], item["attendance_date"]) for item in remote["citations"]} == {("E002", "2026-03-09")}
+
         ui.sidebar.selectbox[1].set_value("ENT-FIN").run()
         assert not ui.get("download_button")
         assert "query_result" not in ui.session_state
@@ -131,3 +142,110 @@ def test_streamlit_assessment_workflow(tmp_path, monkeypatch):
         assert "403" in ui.error[0].value and not ui.get("download_button")
         assert ui.sidebar.radio[0].options == ["Attendance chat", "Feedback"]
         assert api.get("/health").json()["service"] == "up"
+
+
+def test_chat_clarifies_dates_subjects_and_previous_evidence(tmp_path, monkeypatch):
+    from streamlit.testing.v1 import AppTest
+
+    keys = {tenant: secrets.token_hex(24) for tenant in ("tenant_a", "tenant_b")}
+    database = f"sqlite:///{(tmp_path / 'conversation.sqlite').as_posix()}"
+    with running_api(tmp_path, database, keys) as (api, _):
+        monkeypatch.setenv("ATTENDANCE_UI_API_URL", str(api.base_url))
+        ui = AppTest.from_file(str(ROOT / "scripts/attendance_ui.py"), default_timeout=30).run()
+        ui.sidebar.selectbox[0].set_value("tenant_a").run()
+        ui.sidebar.text_input[0].set_value(keys["tenant_a"]).run()
+        source = ROOT / "sample_data/csv/tenant_a_engineering_week.csv"
+        ui.get("file_uploader")[0].upload(source.name, source.read_bytes(), "text/csv")
+        click(ui, "Upload files")
+
+        def say(question):
+            ui.chat_input[0].set_value(question).run()
+            assert not ui.exception and not ui.error, [error.value for error in ui.error]
+
+        say("What was the average attendance?")
+        assert "Which attendance date" in ui.session_state["chat_history"][-1][1]["answer"]
+        say("9-13 March 2026")
+        _, average = ui.session_state["query_result"]
+        assert (average["attended"], average["expected_days"]) == (8, 10)
+        assert average["outcome"] == "answered"
+        say("Show source evidence supporting this answer")
+        _, evidence = ui.session_state["query_result"]
+        assert evidence["citations"] == average["citations"]
+        assert evidence["request_id"] != average["request_id"]
+        say("What about 12 March 2026?")
+        _, daily = ui.session_state["query_result"]
+        assert (daily["attended"], daily["expected_days"]) == (1, 2)
+
+        say("What was the average attendance last week?")
+        say("9-13 March 2026")
+        _, week = ui.session_state["query_result"]
+        assert (week["attended"], week["expected_days"]) == (8, 10)
+
+        say("Who was present on 30 February 2026?")
+        assert ui.session_state["query_result"][1]["outcome"] == "unavailable"
+        say("12 March 2026")
+        _, present = ui.session_state["query_result"]
+        assert present["present_employee_ids"] == ["E002"]
+
+        say("Show check-in evidence for Unknown Person on 12 March 2026")
+        assert ui.session_state["query_result"][1]["outcome"] == "unavailable"
+        say("E002")
+        _, clock = ui.session_state["query_result"]
+        assert clock["outcome"] == "answered" and "09:08" in clock["answer"]
+        assert clock["citations"][0]["employee_id"] == "E002"
+
+        say("When did they arrive?")
+        assert "Which employee" in ui.session_state["chat_history"][-1][1]["answer"]
+        say("Arun Mehta")
+        assert "Which attendance date" in ui.session_state["chat_history"][-1][1]["answer"]
+        say("12 March 2026")
+        _, clock = ui.session_state["query_result"]
+        assert clock["outcome"] == "answered" and "09:08" in clock["answer"]
+
+        say("Show check-in evidence for Arun Mehta on 9 March 2026")
+        say("What about E001?")
+        _, clock = ui.session_state["query_result"]
+        assert clock["outcome"] == "answered" and "09:05" in clock["answer"]
+        assert {row["employee_id"] for row in clock["citations"]} == {"E001"}
+
+        say("Show me attendance in Engineering department")
+        assert ui.session_state["chat_history"][-1][1]["outcome"] == "needs_clarification"
+        say("average attendance")
+        say("12 March 2026")
+        _, average = ui.session_state["query_result"]
+        assert (average["attended"], average["expected_days"]) == (1, 2)
+
+        say("Which employee or department had the highest attendance on 12 March 2026?")
+        assert "employees or departments" in ui.session_state["chat_history"][-1][1]["answer"]
+        say("department")
+        _, ranking = ui.session_state["query_result"]
+        assert ranking["outcome"] == "answered" and ranking["departments"] == ["Engineering"]
+
+        say("How many employees were present?")
+        say("12 March 2026 for tenant_b")
+        assert ui.session_state["chat_history"][-1][1]["outcome"] == "needs_clarification"
+        say("12 March 2026")
+        _, count = ui.session_state["query_result"]
+        assert count["present_employee_ids"] == ["E002"]
+        assert count["tenant_id"] == "tenant_a"
+
+        import httpx
+        original_request = httpx.Client.request
+        def hint(client, method, url, **kwargs):
+            if url == "/query/intent" and kwargs.get("json", {}).get("question") == "How are we doing?":
+                return httpx.Response(200, json={"operation": "average_attendance"})
+            return original_request(client, method, url, **kwargs)
+        monkeypatch.setattr(httpx.Client, "request", hint)
+        say("How are we doing?")
+        assert "Do you mean" in ui.session_state["chat_history"][-1][1]["answer"]
+        say("yes")
+        say("12 March 2026")
+        _, average = ui.session_state["query_result"]
+        assert (average["attended"], average["expected_days"]) == (1, 2)
+
+        say("What was the average attendance?")
+        ui.sidebar.selectbox[1].set_value("ENT-FIN").run()
+        assert not ui.chat_message
+        assert "intent_clarification" not in ui.session_state
+        say("12 March 2026")
+        assert ui.session_state["chat_history"][-1][1]["outcome"] == "needs_clarification"

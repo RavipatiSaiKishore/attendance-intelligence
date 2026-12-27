@@ -8,3 +8,10 @@ __pycache__
 *.db
 *.sqlite
 submission/
+~$*
+docs/Attendance Intelligence - Changes Since Previous Presentation.docx
+
+build/
+*.sqlite3
+*.sqlite3-*
+*.db-*

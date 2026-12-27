@@ -1879,6 +1879,9 @@
           "409": {
             "description": "The upload conflicts with retained source evidence."
           },
+          "413": {
+            "description": "The upload exceeds the attendance file size limit."
+          },
           "422": {
             "content": {
               "application/json": {
@@ -1976,7 +1979,15 @@
                 }
               }
             },
-            "description": "Successful Response"
+            "description": "Successful Response",
+            "headers": {
+              "X-Attendance-Clarification": {
+                "description": "Optional reason code indicating which input could be clarified after an unavailable answer.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           },
           "400": {
             "description": "The date filter is not a calendar day."

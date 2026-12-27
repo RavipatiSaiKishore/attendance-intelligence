@@ -45,12 +45,17 @@ Exact search uses the same metadata database as attendance records.
 
 ## Run
 
-Start Docker Desktop, then run Compose from the project root. Stop any
-local Uvicorn and Streamlit processes first to free ports 8000 and 8501.
+Start Docker Desktop and run Compose from the project root. For the migrated
+Phase 6 deployment, use its private project environment and verified images:
 
-```bash
-docker compose up --build
+```powershell
+docker compose --env-file .env.docker-semantic -p attendance-semantic-demo up -d --no-build
 ```
+
+For a fresh setup, configure a separate Compose environment (database, Qdrant URL,
+empty local Qdrant path and provider settings), select a separate project, then
+build its images using the normal Dockerfile. The published ports 8000 and 8501
+must be available. The local API and UI can use 8001 and 8502 concurrently.
 
 Open Streamlit at `http://127.0.0.1:8501`. The API listens on `http://127.0.0.1:8000`.
 `GET /health` is open and reports database and search table access, ingest
@@ -59,9 +64,10 @@ Compose uses PostgreSQL and Qdrant volumes.
 Upload the sample files in Streamlit to populate this setup. Compose starts
 with a separate database from the local SQLite setup.
 
-Compose reads an existing `.env` for settings and API keys. The template
-`.env.example` lists available settings. Keep an existing reviewer configuration
-in `.env` to reuse the reviewer key in Docker.
+Compose reads the selected private environment for settings and API keys. The
+template `.env.example` lists available settings. The migrated Docker project
+uses `.env.docker-semantic` with the existing approved reviewer configuration;
+the local `.env` remains configured for SQLite and embedded Qdrant.
 
 The local demo keys below are not real credentials. The defaults are `local-demo-tenant-a` and `local-demo-tenant-b`. Override them with `TENANT_A_API_KEY` and `TENANT_B_API_KEY`. The OpenAPI file is `docs/openapi/openapi.json`.
 
@@ -177,9 +183,9 @@ root with the same database setting.
 
 ## Implementation and MVP limits
 
-See the [architecture diagram](docs/architecture/system-architecture.md), [canonical attendance schema](docs/schema/attendance-record.json), and [assessment walkthrough](docs/architecture/assessment-submission-signoff.md). The local test setup uses SQLite and in-memory Qdrant and cache. Compose supplies PostgreSQL, Redis, and Qdrant. Ingest runs synchronously and records job state in SQL. The health endpoint reports this as `synchronous`. Vector diagnostics measure Qdrant reachability. Model provider status describes configuration and observed failures.
+See the [architecture diagram](docs/architecture/system-architecture.md), [canonical attendance schema](docs/schema/attendance-record.json), and [assessment walkthrough](docs/architecture/assessment-submission-signoff.md) and [final assessment acceptance review](docs/architecture/final-assessment-acceptance.md). The local test setup uses SQLite and in-memory Qdrant and cache. Compose supplies PostgreSQL, Redis, and Qdrant. Ingest runs synchronously and records job state in SQL. The health endpoint reports this as `synchronous`. Vector diagnostics measure Qdrant reachability. Model provider status describes configuration and observed failures.
 
-Structured questions are answered from accepted rows only. Document and hybrid questions use the scoped chunk search behind the cache. Unsupported question text returns unavailable without searching. Present, average, highest-employee, highest-department, and lowest-department results are calculated in code. Rankings use the share of expected days attended and return all ties. If a ranking question omits the period, the response asks for a date range. A date with no accepted rows returns unavailable. Unconfirmed scan rows are excluded. Tenant B cannot appear in Tenant A's count.
+Structured questions are answered from accepted rows only. Document and hybrid questions use the scoped chunk search behind the cache. Unsupported question text returns unavailable without searching. Present counts, status counts, attendance averages, recorded hour totals, and highest/lowest comparisons are calculated in code. Rankings use the share of expected days attended and return all ties. If a ranking question omits the period, the response asks for a date range. A date with no accepted rows returns unavailable. Unconfirmed scan rows are excluded. Tenant B cannot appear in Tenant A's count.
 
 Ask “How many employees were present on 12 March 2026?” for a cited count of
 employees marked present. A confirmed day with no present records returns zero.
@@ -187,32 +193,88 @@ Ask “What time did Arun Mehta check in on 12 March 2026?” for the verified t
 and its source. The deterministic answer uses the approved clock field even
 when the generation provider is disabled or unavailable.
 
-Ingestion reads CSV, Excel, Word, text PDF, and the scanned reception image. The OCR parser supports the bundled reception register layout. Uncertain fields require review before the row can support a query. Ingestion runs synchronously and records job state. Repeating a checksum in its original scope reuses the canonical records, and a changed upload supersedes the previous version. Optional Ollama generation and the assessed feedback presentation policy are described below.
+Ingestion reads CSV, Excel, Word, text PDF, and the scanned reception image. Text PDFs support multiple pages, Word supports multiple attendance tables, and each parsed record retains its page or table location. The OCR parser supports the bundled reception register layout. Uncertain fields require review before the row can support a query. Uploaded archives and images have size limits, the raw upload limit is 25 MiB, and one file may contain up to 10,000 normalized records. Invalid, nonfinite or out-of-range daily durations and ambiguous tabular headers are rejected before replacing a file. Ingestion runs synchronously and records job state. Repeating a checksum in its original scope reuses the canonical records, and a changed upload supersedes the previous version. Optional Ollama generation and the assessed feedback presentation policy are described below.
 
-## Attendance cutoff conversations
+## Attendance conversations
 
-Ask “Who has bad attendance?” and provide an explicit cutoff and date range,
-for example “Below 90% for 9-13 March 2026.” The chat keeps pending inputs in
-the current tenant and entity session. Python validates the cutoff and dates,
-calculates rates from authorized records, and cites the contributing rows.
-When the chatbot asks for a date range, “all dates” uses the full available
-range. With Groq enabled, follow-up phrases like “use everything we have on
-record” can also select that range. The backend resolves the dates from
-authorized records.
+The Streamlit chat collects missing inputs in the selected tenant and entity session. Python applies the same authenticated retrieval and calculation rules to the resolved question. Examples of multi-turn questions include:
 
-Set `GROQ_API_KEY` in the private API environment to enable hosted
-`qwen/qwen3.8-27b` intent classification with Groq Structured Outputs. The backend sends only
-allowlisted attendance vocabulary and replaces other details with placeholders. It validates the
-original question locally and audits each classifier attempt and outcome without storing the question
-in the intent events. For the Docker demo, use its private
-`.env.docker-demo` file. The API authenticates the user before forwarding the
-question. The model receives the question and a classification prompt.
-The built-in classifier supports the documented examples when the key is
-absent or the cloud response is unavailable. No local model is required.
+| Initial question | Clarifying replies or follow-up |
+| --- | --- |
+| Who has bad attendance? | Below 90%, then 9-13 March 2026. |
+| What was the average attendance? | 9-13 March 2026. |
+| When did they arrive? | Arun Mehta, then 12 March 2026. |
+| Show check-in evidence for an unresolved employee. | Provide the correct full name or employee ID. |
+| What was the average attendance last week? | Supply explicit start and end dates with a year. |
+| Show source evidence supporting this answer. | The previous successful question is re-evaluated in the current authorized scope, and its current citations are displayed. |
+| What about 12 March 2026? | After a successful dated question, this explicitly changes the date while retaining its operation and subject. |
+
+A vague request such as "Show me attendance in Engineering department" can be refined by selecting the calculation or status and then giving a date, retaining the department. A request with no matching evidence is controlled unavailable. An ambiguous identity asks for a unique employee ID or the appropriate selected entity. Selecting another API key, tenant or entity clears conversation history and pending inputs. Say "start over" to abandon a pending clarification. The API remains stateless across requests; an unavailable response can include an `X-Attendance-Clarification` header identifying the missing or unsupported constraint.
+
+For structured totals, ask "What were the total hours worked for 9-13 March 2026?" or "How many employees worked remotely on 9 March 2026?" Total worked hours sum confirmed attended employee-days, and missing or conflicting attended durations require review. Status counts count distinct employees within the selected scope and dates. The existing absence report groups absent, leave and holiday records and labels those categories explicitly.
+
+Set `GROQ_API_KEY` in the private API environment to enable hosted `qwen/qwen3.8-27b` intent classification with Groq Structured Outputs. The backend sends allowlisted attendance vocabulary with placeholders for other details. An unfamiliar intent suggested by the model prompts the user to clarify. The API authenticates the user before forwarding the projection and audits each classifier attempt and outcome. The local resolver supports the documented follow-up examples when a cloud provider is unavailable.
 
 ## Retrieval index upgrades
 
 The default embedder hashes tokens into vectors and approximates word overlap.
+The provider settings now accept an explicit `RETRIEVAL_EMBEDDING_PROVIDER`.
+The `token_hash` provider uses 32 dimensions. The `ollama` provider uses the
+configured model and dimension. Omitting the selector preserves legacy local
+model-only configuration. `RETRIEVAL_EMBEDDING_TIMEOUT_SECONDS` defaults to the
+vector timeout when omitted.
+
+The [hosted RAG implementation plan](docs/architecture/live-semantic-rag-implementation-plan.md)
+and [Phase 0 baseline](docs/architecture/live-semantic-rag-phase-0.md) document the
+OpenRouter and Groq configuration. The OpenRouter embedding adapter is available
+for the local synthetic demo; [Phase 1 verification](docs/architecture/live-semantic-rag-phase-1.md)
+records the live smoke test. Configure `RETRIEVAL_EMBEDDING_PROVIDER=openrouter`,
+`RETRIEVAL_EMBEDDING_MODEL=qwen/qwen3-embedding-8b`, `RETRIEVAL_EMBEDDING_DIMENSION=4096`
+and `OPENROUTER_API_KEY` in the private local API environment when performing the
+Phase 2 backfill. Keep the current provider selected until the new collection
+has been verified. The hosted generation adapter is now available.
+For a Docker-free local API and Streamlit demonstration, use `QDRANT_PATH` to
+select a persistent local Qdrant directory and leave `QDRANT_URL` empty. Stop the
+API before an offline backfill opens the same directory. Qdrant in-memory mode
+remains the default when neither setting is present.
+The verified local Phase 2 migration is documented in the
+[Phase 2 report](docs/architecture/live-semantic-rag-phase-2.md). From the project
+root, `python -m scripts.backfill_retrieval_index --dry-run` inventories SQL without
+model calls and `python -m scripts.backfill_retrieval_index --verify-only` verifies
+the selected persistent collection without model calls. Run the command without
+an option to resume a partial backfill. Keep the local API stopped while the
+offline command owns the embedded Qdrant directory. The normal pytest suite
+uses offline provider settings and disposable stores, even when `.env` selects
+the hosted demo configuration.
+
+If Docker is still listening on ports 8000 and 8501, the local API and Streamlit
+can use separate ports. In two PowerShell terminals from the project root:
+
+```powershell
+& .\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8001
+```
+
+```powershell
+$env:ATTENDANCE_UI_API_URL='http://127.0.0.1:8001'
+& .\.venv\Scripts\python.exe -m streamlit run scripts/attendance_ui.py --server.address 127.0.0.1 --server.port 8502
+```
+
+Open the local UI at `http://127.0.0.1:8502`. Check `/health` on port 8001 for
+the configured embedding provider, dimensions and verified readiness.
+The [Phase 3 verification report](docs/architecture/live-semantic-rag-phase-3.md)
+records the supported remote-work paraphrases, bounded Groq rewrite, exact status
+coverage, and shared semantic query cache. The [Phase 4 verification report](docs/architecture/live-semantic-rag-phase-4.md)
+records live Groq grounded generation with validated typed claims and local
+citations. For the approved synthetic demo, use `GENERATION_PROVIDER=groq`,
+`GENERATION_MODEL=qwen/qwen3.8-27b`, `GENERATION_PROMPT_VERSION=attendance-v2`,
+`GENERATION_TIMEOUT_SECONDS=15`, `GENERATION_DEADLINE_SECONDS=20`, and
+`GENERATION_SECONDARY_PROVIDER=disabled`. Set `GROQ_API_KEY` privately. Structured
+calculations and verified deterministic fallback remain available.
+Put provider keys only in the private API
+environment. The health endpoint reports provider selection, credential
+presence, index schema and last embedding call separately; corpus completeness
+is verified during migration.
+
 To enable learned semantic embeddings, run a local-only Ollama instance with
 a model such as `nomic-embed-text`, set `RETRIEVAL_EMBEDDING_MODEL=nomic-embed-text`
 and `RETRIEVAL_EMBEDDING_DIMENSION=768`, and set `OLLAMA_BASE_URL` to the local
@@ -233,6 +295,81 @@ python -m scripts.backfill_retrieval_index
 The command can be run again after interruption. It upgrades active points without reimporting records. Until the required vectors are ready, a dated vector query returns a controlled unavailable result. Scoped exact lookups continue to use SQL.
 
 
+## Hosted RAG diagnostics and recovery
+
+The [Phase 5 operational report](docs/architecture/live-semantic-rag-phase-5.md)
+records the request-local audit contract, provider limits, recovery and rollback.
+The existing Groq free-tier key is quota-limited; OpenRouter's selected embedding
+route is usage-billed. Use only the approved synthetic assessment corpus and
+keep both keys in the private local API environment. See the [Phase 0 provider
+verification](docs/architecture/live-semantic-rag-phase-0.md) for provider links.
+
+`QUERY_BUDGET_SECONDS` defaults to 90 seconds, with a reserve for mandatory SQL,
+feedback and audit verification. The UI HTTP timeout is 120 seconds. The budget
+limits optional provider and search dispatch; mandatory database checks retain
+the configured SQL timeout. Independent timeouts and provider gates remain active.
+
+A query terminal event identifies the normalized operation, embedding identity,
+collection and version, initial and aggregate retrieval activity, cache hits and
+misses, candidate/selected counts, provider attempts, token usage when available,
+validation and fallback. The initial retrieval counters exclude later refreshes.
+The operational counters include refreshes and retries. Health indicates current
+configuration and observed status; use the request ID in the restricted audit
+store to establish whether a particular answer used a model. Redis failures
+bypass the cache, index/provider failures use verified scoped evidence if available,
+and required SQL or audit failures produce a controlled error.
+
+For rollback, set `GENERATION_PROVIDER=disabled` to restore deterministic
+rendering independently of embeddings. To remove hosted embedding work, use the
+[Phase 2 rollback](docs/architecture/live-semantic-rag-phase-2.md) to select, repair
+and verify the separate 32-dimensional collection. Keep the original semantic
+collection for a later verified cutover. Stop the local API while the backfill
+owns the embedded Qdrant directory. No model downloads are needed in hosted mode.
+
+
+### Verified Docker semantic deployment
+
+The Phase 6 user-approved Docker cutover uses a separate Compose project,
+`attendance-semantic-demo`, with private `.env.docker-semantic` settings,
+PostgreSQL database `attendance_semantic` and Qdrant 1.20.0. The prior
+`attendance-demo` project and volumes are retained. The local SQLite and
+embedded Qdrant demo stay separate. Both the semantic and 32-dimensional
+rollback collections are copied by exact point ID, stored vector and payload;
+no duplicate hosted document embedding work is necessary.
+
+For an already migrated deployment, restart the verified Docker images:
+
+```powershell
+docker compose --env-file .env.docker-semantic -p attendance-semantic-demo up -d --no-build
+```
+
+Docker API/UI use ports 8000/8501. The separate local API/UI may use
+8001/8502. For an isolated fresh migration, stop the previous Compose project
+before starting the new project's PostgreSQL, Redis and Qdrant services on the
+published ports. Run `python -m scripts.migrate_local_semantic_demo` with
+`--destination-env .env.docker-semantic`, a new `--snapshot` path under `build/`,
+and a `--report` path. The tool requires the approved local persistent semantic
+configuration and the dedicated empty or exactly matching destination database.
+It verifies table digests, sequences, both model spaces and all scoped IDs.
+Keep the local API stopped while the embedded Qdrant directory is opened.
+For an already migrated data set, do not recopy the database once new Docker
+queries or feedback have been committed.
+
+The normal Dockerfile remains the fresh-build path. On the memory-constrained
+local Docker Engine, Phase 6 used `docker/Dockerfile.semantic-reuse` to rebuild
+current source on the previously verified, unchanged dependency images. The
+Qdrant service image is configurable via `QDRANT_IMAGE`; the private new project
+selects `qdrant/qdrant:v1.20.0`. Keep project-specific keys in private env files.
+To return to the previous deployment, stop `attendance-semantic-demo` using its
+private env file and start `attendance-demo` using `.env.docker-demo`. No volume
+removal is required. The new deployment can also independently disable Groq
+or switch to the copied 32-dimensional token-hash collection.
+
+See the [Phase 6 acceptance report](docs/architecture/live-semantic-rag-phase-6.md)
+for the measured local retrieval evaluation, test results and Docker migration
+and verification evidence.
+
+
 ## Evidence ranking and confidence
 
 Document retrieval merges exact keyword and vector hits, keeps citations tied to approved sources, and checks canonical attendance records for material disagreement. Exact employee lookups can still use SQL during a vector outage. For each remaining search term, ranking uses approved employee, department and attendance metadata. Qualification requires all of one or two meaningful terms, or at least two thirds for longer requests. Insufficient term matches, missing required employee coverage, and material conflicts yield an unavailable result. A supported date or explicitly requested attendance field can ground a source request that has no remaining terms.
@@ -244,7 +381,7 @@ Confidence is `1.0` for confirmed structured results and complete exact evidence
 
 The retrieval stage caps candidate searches at 128 vector hits and 32 rows per exact lookup. It packs up to eight source entries within an 8 KiB UTF-8 budget, including public citation metadata. It reserves entries for explicitly requested employees and attendance statuses, and drops optional clock fields before dropping an entry. If required coverage cannot fit, the document portion is unavailable. Structured totals and their full trusted citations still come from the deterministic calculator. A pack that cannot substantiate a structured result is ineligible for generation.
 
-The pack exposes approved attendance fields and request-local citation IDs as JSON data. Citation metadata is kept separately, and only packed document sources can appear in document answers. Raw document prose and finance email are excluded. Names and department labels that look like instructions or fail the display policy are withheld. The internal citation allowlist is available for the future generation validator.
+The pack exposes approved attendance fields and request-local citation IDs as JSON data. Citation metadata is kept separately, and only packed document sources can appear in document answers. Raw document prose and finance email are excluded. Names and department labels that look like instructions or fail the display policy are withheld. The internal citation allowlist is enforced by the generation validator.
 
 Use `RETRIEVAL_VECTOR_TIMEOUT_SECONDS`, `RETRIEVAL_REDIS_TIMEOUT_SECONDS`, and `RETRIEVAL_METADATA_TIMEOUT_SECONDS` to configure dependency timeouts. The defaults are 5, 2, and 5 seconds respectively. The metadata setting controls PostgreSQL connection and statement timeouts and SQLite lock waits. Redis errors fall back to scoped search. A metadata outage returns HTTP 503 with the request ID when neither route leg can answer independently.
 
@@ -255,33 +392,33 @@ See the [retrieval sign-off](docs/architecture/retrieval-signoff.md) for the no-
 
 ## Generation provider boundary
 
-An eligible document or hybrid request can optionally call a local provider. The API accepts only supported typed claims whose citation IDs and values match the approved evidence. It renders validated claims from server-owned facts and preserves the calculator's structured sentence, counts, and citations in hybrid responses.
+An eligible document or hybrid request can call the configured Groq or local Ollama provider. The API accepts only supported typed claims whose citation IDs and values match the approved evidence. It renders validated claims from server-owned facts and preserves the calculator's structured sentence, counts, and citations in hybrid responses.
 
-The provider is disabled by default. To exercise the boundary locally, set `GENERATION_PROVIDER` to ollama, set `GENERATION_MODEL` to a model available in your local Ollama instance, and configure `OLLAMA_BASE_URL` with its local HTTP origin. The localhost and loopback origins, `host.docker.internal`, and the ollama service name are accepted. `GENERATION_TIMEOUT_SECONDS` controls the socket timeout during the call. The adapter uses the Ollama generation endpoint with streaming disabled. [Ollama generation API](https://docs.ollama.com/api/generate)
+The provider is disabled by default. For the hosted synthetic demonstration, use the Groq settings above. To exercise the boundary with Ollama, set `GENERATION_PROVIDER` to ollama, set `GENERATION_MODEL` to a model available in your local Ollama instance, and configure `OLLAMA_BASE_URL` with its local HTTP origin. The localhost and loopback origins, `host.docker.internal`, and the ollama service name are accepted. `GENERATION_TIMEOUT_SECONDS` controls the socket timeout during the call. The adapter uses the Ollama generation endpoint with streaming disabled. [Ollama generation API](https://docs.ollama.com/api/generate)
 
 Run the Ollama server in local-only mode using `OLLAMA_NO_CLOUD=1` before enabling provider calls. The adapter rejects model names containing a cloud tag. [Ollama local-only configuration](https://docs.ollama.com/faq#how-do-i-disable-ollamas-cloud-features)
 
-The provider receives only the approved document facts and a small task descriptor. It receives no raw user question, file names, access scope, credentials, or structured totals. A failed or malformed provider response leaves the verified deterministic response available. Tests use an injected deterministic adapter and a local transport double.
+The provider receives only the approved document facts and a small task descriptor. It receives no raw user question, file names, access scope, credentials, or structured totals. A failed or malformed provider response leaves the verified deterministic response available. Groq receives request-local subject aliases, while the application resolves display names and identifiers from validated local evidence. Tests use injected deterministic adapters and mocked transports.
 
 
 ### Provider settings and health
 
-Set `GENERATION_PROMPT_VERSION` to `attendance-v1`. The versioned system template travels separately from the serialized task and approved evidence. The response remains untrusted until the claim and citation validator runs.
+Use `GENERATION_PROMPT_VERSION=attendance-v2` for Groq and `attendance-v1` for the legacy Ollama setup. The versioned system template travels separately from the serialized task and approved evidence. The response remains untrusted until the claim and citation validator runs.
 
 `GENERATION_TIMEOUT_SECONDS` bounds one attempt. `GENERATION_DEADLINE_SECONDS` bounds the full provider path, including any failover. The defaults are 5 and 8 seconds respectively. `GENERATION_MAX_CONCURRENCY` caps active provider work per service process at four by default, and requests skip generation when all slots are occupied. A timed-out attempt retains its slot until it stops. `GENERATION_MAX_OUTPUT_BYTES` caps the UTF-8 response at 8,192 bytes by default.
 
-The secondary is disabled by default. To enable one, set `GENERATION_SECONDARY_PROVIDER` to `ollama`, supply `GENERATION_SECONDARY_BASE_URL` and `GENERATION_SECONDARY_MODEL` for a local-only server, and set `GENERATION_SECONDARY_TIMEOUT_SECONDS` if the default of 5 seconds is unsuitable. Its attempt uses the same approved input and the remaining deadline. Only a transient provider failure or rate limit can trigger failover.
+The secondary is disabled by default and the Groq configuration keeps it disabled. For an Ollama primary, to enable a secondary, set `GENERATION_SECONDARY_PROVIDER` to `ollama`, supply `GENERATION_SECONDARY_BASE_URL` and `GENERATION_SECONDARY_MODEL` for a local-only server, and set `GENERATION_SECONDARY_TIMEOUT_SECONDS` if the default of 5 seconds is unsuitable. Its attempt uses the same approved input and the remaining deadline. Only a transient provider failure or rate limit can trigger failover.
 
-`GET /health` shows configuration and the last observed transport status without calling a provider. The status codes are `not_configured`, `not_checked`, `ready`, `unavailable`, `rate_limited`, and `rejected`. A failed provider moves into cooldown for `GENERATION_COOLDOWN_SECONDS`, which defaults to 10. Health uses fixed display labels for local and injected providers. An endpoint, model identifier, prompt, or provider error message is never shown in health output.
+`GET /health` shows configuration and the last observed transport status without calling a provider. The status codes are `not_configured`, `not_checked`, `ready`, `unavailable`, `rate_limited`, and `rejected`. A failed provider moves into cooldown for `GENERATION_COOLDOWN_SECONDS`, which defaults to 10. Health uses fixed display labels for local and injected providers. Groq health displays the configured public model ID. Private endpoints, prompts, credentials and raw provider errors are excluded.
 
 
 ### Validating generated answers
 
 A generated citation ID must come from the current request's document pack. For attendance-field claims, every cited row must support the exact employee, date, and requested values in the claim. The renderer uses the existing public file and row metadata. A malformed response, abstention, unknown ID, mixed-row claim, or incomplete subject coverage uses the verified deterministic answer.
 
-Coverage is checked for each approved combination of employee, date, and requested values. Before each provider dispatch, including failover, the service checks that the selected rows are still accessible and still support the approved facts.
+Coverage is checked for each approved combination of entity, employee, date, and requested values. Before each provider dispatch, including failover, the service checks that the selected rows are still accessible and still support the approved facts.
 
-After an eligible provider attempt, the service replays authorized retrieval once to check the result and its fallback against the current source state. Generation is never repeated on that replay. A changed result uses the refreshed deterministic answer, and a repeat change during verification returns unavailable. A required metadata outage uses the existing sanitized 503 response. Generated answers keep the retrieval confidence and its explanation.
+After an eligible provider attempt, the service replays authorized retrieval once to check the result and its fallback against the current source state. Generation is never repeated on that replay. A changed result uses the refreshed deterministic answer, and a repeat change during verification returns unavailable. A required metadata outage uses the existing sanitized 503 response. Generated answers keep the retrieval confidence and its explanation. Groq intent, rewrite and generation share a two-slot process-local concurrency gate and rate-limit cooldown.
 
 ### Query audit and recovery
 

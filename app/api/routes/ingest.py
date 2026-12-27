@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import re
 import tempfile
 import uuid
 from pathlib import Path
@@ -13,6 +14,7 @@ from pydantic import BaseModel
 from app.api.deps import PROTECTED_RESPONSES, AuthorizedCall, require_context
 from app.ingestion.errors import IngestError
 from app.ingestion.ingest import ingest_file
+from app.ingestion.limits import MAX_UPLOAD_BYTES
 from app.stores.metadata.store import MetadataStore, StoredJob
 from app.stores.vector.index import IndexFailure, VectorIndex
 
@@ -47,10 +49,11 @@ class JobStatusResponse(BaseModel):
         **PROTECTED_RESPONSES,
         400: {"description": "The file could not be ingested. The body has detail and request_id."},
         409: {"description": "The upload conflicts with retained source evidence."},
+        413: {"description": "The upload exceeds the attendance file size limit."},
         503: {"description": "Attendance metadata is temporarily unavailable."},
     },
 )
-async def ingest(
+def ingest(
     request: Request,
     file: UploadFile = File(..., json_schema_extra={"format": "binary", "contentMediaType": "application/octet-stream"}),
     authorized: AuthorizedCall = Depends(require_context),
@@ -63,13 +66,22 @@ async def ingest(
         key_id=authorized.key_id,
         context=authorized.context,
     )
+    request.state.ingest_job_id = job_id
     directory = Path(tempfile.mkdtemp())
-    source_name = _upload_name(file.filename)
+    source_name = "upload.bin"
     target = directory / source_name
     checksum = None
     try:
         try:
-            payload = await file.read()
+            source_name = _upload_name(file.filename)
+            target = directory / source_name
+            payload = file.file.read(MAX_UPLOAD_BYTES + 1)
+            if len(payload) > MAX_UPLOAD_BYTES:
+                store.finish_job(
+                    job_id, status="failed", stage="failed", checksum=None, record_count=0,
+                    error_text="upload exceeds the file size limit", source_file=source_name,
+                )
+                raise HTTPException(status_code=413, detail="attendance_upload_too_large")
             target.write_bytes(payload)
             checksum = hashlib.sha256(payload).hexdigest()
             result = ingest_file(store, target, authorized.context, root=directory)
@@ -83,6 +95,8 @@ async def ingest(
                 error_text=str(exc),
                 source_file=source_name,
             )
+            raise
+        except HTTPException:
             raise
         except Exception:
             store.finish_job(
@@ -170,9 +184,14 @@ def ingest_status(
 def _upload_name(filename: str | None) -> str:
     """Keep the uploaded name, but never a path that leaves the temp directory."""
 
-    candidate = Path(filename or "upload.bin").name
+    candidate = (filename or "upload.bin").replace(chr(92), "/").rsplit("/", 1)[-1]
     if candidate in {"", ".", ".."}:
         return "upload.bin"
+    if (len(candidate.encode("utf-8", errors="replace")) > 240
+        or re.search(r'[<>:"|?*\x00-\x1f]', candidate)
+        or candidate.endswith((".", " "))
+        or re.fullmatch(r"(?i:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])", candidate.split(".", 1)[0])):
+        raise IngestError("invalid attendance filename", source_file="upload.bin")
     return candidate
 
 

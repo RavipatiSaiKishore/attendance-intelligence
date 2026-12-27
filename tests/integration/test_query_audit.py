@@ -106,7 +106,7 @@ def test_start_is_committed_before_dispatch_and_terminal_survives_app_restart(tm
     assert start.occurred_at <= terminal.occurred_at
     assert start.payload["prompt_version"] == "attendance-v1"
     payload = terminal.payload
-    assert start.payload["validation_version"] == payload["validation_version"] == "claims-v2"
+    assert start.payload["validation_version"] == payload["validation_version"] == "claims-v3"
     assert payload["validation_reason"] == "accepted"
     assert payload["rendering"] == "generated"
     assert payload["outcome"] == "answered"
@@ -253,3 +253,70 @@ def test_audit_append_is_idempotent_and_conflicts_do_not_change_scope(tmp_path):
     [only] = audit.read(request.request_id, SCOPE, ENTITIES)
     assert only.payload == payload
     assert audit.read(request.request_id, wrong_scope.scope, ENTITIES) == ()
+
+
+def test_request_local_audit_tracks_cache_and_structured_independence(tmp_path):
+    api, _, audit, _ = setup_api(tmp_path, Provider())
+    first = audited(audit, ask(api))[-1].payload
+    second = audited(audit, ask(api))[-1].payload
+    structured = audited(audit, ask(api, "Who was present on 12 March 2026?"))[-1].payload
+    assert first["operation"] == "check_in"
+    assert first["embedding"]["provider"] == "token_hash"
+    assert first["embedding"]["dimension"] == 32
+    assert first["initial_retrieval"]["counts"]["embedding_attempts"] == 1
+    assert second["initial_retrieval"]["counts"]["vector_cache_hits"] == 1
+    assert second["initial_retrieval"]["counts"].get("embedding_attempts", 0) == 0
+    assert first["selected_count"] == 1 and first["provider_attempts"][0]["elapsed_ms"] >= 0
+    assert structured["operation"] == "present_on" and structured["attempt_count"] == 0
+    assert structured["operational"]["counts"].get("vector_search_requests", 0) == 0
+    assert QUESTION not in json.dumps(first) and KEY not in json.dumps(first)
+
+
+def test_exhausted_optional_budget_retains_exact_and_structured_answers(tmp_path, monkeypatch):
+    from app.retrieval import telemetry
+
+    provider = Provider()
+    api, _, audit, _ = setup_api(tmp_path, provider)
+    monkeypatch.setattr(telemetry, "remaining", lambda _: 0)
+    response = ask(api)
+    assert response.status_code == 200 and "09:08" in response.json()["answer"]
+    assert provider.calls == 0
+    payload = audited(audit, response)[-1].payload
+    assert payload["operational"]["outcomes"]["budget"] == "vector_skipped"
+    assert payload["attempt_count"] == 0 and payload["rendering"] == "deterministic"
+    structured = ask(api, "Who was present on 12 March 2026?")
+    assert structured.json()["outcome"] == "answered"
+    assert provider.calls == 0
+
+
+def test_request_trace_is_isolated_across_concurrent_threads():
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+    from app.retrieval import telemetry
+
+    barrier = Barrier(2)
+    def run(value):
+        with telemetry.query_trace(90):
+            telemetry.count("embedding_attempts", value)
+            barrier.wait(timeout=5)
+            observed = telemetry.snapshot()
+        assert telemetry.snapshot() == {}
+        return observed["counts"]["embedding_attempts"]
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        assert list(pool.map(run, [1, 3])) == [1, 3]
+
+
+def test_rewrite_cannot_dispatch_when_start_audit_is_unavailable(tmp_path, monkeypatch):
+    from pydantic import SecretStr
+
+    api, store, audit, _ = setup_api(tmp_path)
+    api.app.state.groq_api_key = SecretStr("fixture-key")
+    def fail(*args, **kwargs):
+        raise AuditUnavailable()
+    def unexpected(*args, **kwargs):
+        pytest.fail("hosted rewrite dispatched without committed audit")
+    monkeypatch.setattr(audit, "append", fail)
+    monkeypatch.setattr("app.orchestration.semantic_rewrite.groq_chat", unexpected)
+    response = ask(api, "Show evidence of employees carrying out duties from their residence on 9 March 2026")
+    assert response.status_code == 503
+    assert response.json()["detail"] == "query_audit_unavailable"

@@ -10,6 +10,8 @@ from app.audit.store import AuditUnavailable, QueryAuditStore
 from app.generation.coordinator import GenerationCoordinator
 from app.generation.service import DecisionTrace, complete_answer
 from app.generation.validation import VALIDATION_VERSION
+from app.retrieval import telemetry
+from app.retrieval.diagnostics import normalized_operation
 from app.retrieval.contracts import EvidenceEntry, EvidenceField, RetrievalRequest, RetrievalResult
 from app.retrieval.limits import MAX_PACKED_ENTRIES, MAX_PUBLIC_AUDIT_SOURCES, RETRIEVAL_VERSION
 from app.stores.metadata.errors import MetadataUnavailable
@@ -53,11 +55,25 @@ def _public_sources(result: RetrievalResult | None) -> dict:
     }
 
 
+def record_query_start(audit, coordinator, request, embedding, *, started, baseline=None, prompt_version=None):
+    audit.append(request, "start", {
+        "requested_route": request.route, "retrieval_version": RETRIEVAL_VERSION,
+        "operation": normalized_operation(request), "embedding": embedding,
+        "operational": telemetry.snapshot(),
+        "prompt_version": prompt_version, "validation_version": VALIDATION_VERSION,
+        "packed_sources": _packed(baseline), "outcome": "started",
+        "configured_targets": coordinator.configured_targets(),
+        "elapsed_ms": round((perf_counter() - started) * 1000, 3),
+    })
+
+
 def run_audited_query(
     audit: QueryAuditStore,
     coordinator: GenerationCoordinator,
     request: RetrievalRequest,
     *,
+    embedding: dict | None = None,
+    start_recorded: bool = False,
     retrieve: Callable[[], RetrievalResult],
     current_revision: Callable[[], str],
     sources_current: Callable[[tuple[EvidenceEntry, ...], tuple[EvidenceField, ...]], bool],
@@ -68,6 +84,7 @@ def run_audited_query(
     started = perf_counter()
     trace = DecisionTrace()
     baseline = None
+    initial_retrieval = {}
     latest = None
     result = None
     status_code = 200
@@ -76,13 +93,9 @@ def run_audited_query(
     feedback: dict = {"status": "not_evaluated"}
 
     def before_provider() -> None:
-        audit.append(request, "start", {
-            "requested_route": request.route, "retrieval_version": RETRIEVAL_VERSION,
-            "prompt_version": trace.prompt_version, "validation_version": VALIDATION_VERSION,
-            "packed_sources": _packed(baseline), "outcome": "started",
-            "configured_targets": coordinator.configured_targets(),
-            "elapsed_ms": round((perf_counter() - started) * 1000, 3),
-        })
+        if not start_recorded:
+            record_query_start(audit, coordinator, request, embedding, started=started,
+                               baseline=baseline, prompt_version=trace.prompt_version)
 
     def reread() -> RetrievalResult:
         nonlocal latest
@@ -91,6 +104,7 @@ def run_audited_query(
 
     try:
         baseline = retrieve()
+        initial_retrieval = telemetry.snapshot()
         result = complete_answer(
             coordinator, request, baseline, current_revision=current_revision, refresh=reread,
             sources_current=sources_current, before_provider=before_provider, trace=trace,
@@ -118,13 +132,20 @@ def run_audited_query(
 
     outcome = "dependency_failed" if status_code == 503 else "error" if unexpected else result.outcome
     retrieval = result or latest or baseline
+    operational = telemetry.snapshot()
     audit.append(request, "terminal", {
         "requested_route": request.route,
+        "operation": normalized_operation(request),
+        "embedding": embedding,
+        "operational": operational,
+        "initial_retrieval": initial_retrieval,
+        "configured_targets": coordinator.configured_targets(),
+        "selected_count": len(retrieval.packed_evidence) if retrieval is not None else 0,
         "final_mode": result.retrieval_mode if result is not None else None,
         "retrieval_version": RETRIEVAL_VERSION,
         "stage_ms": {
             **(dict(retrieval.stage_ms) if retrieval is not None else {}),
-            "total": round((perf_counter() - started) * 1000, 3),
+            "total": operational.get("elapsed_ms", round((perf_counter() - started) * 1000, 3)),
         },
         "packed_sources": _packed(baseline),
         **_public_sources(result if status_code == 200 else None),
@@ -136,6 +157,9 @@ def run_audited_query(
         "fallback": trace.fallback,
         "rendering": trace.rendered_by if status_code == 200 else None,
         "retrieval_reasons": list(retrieval.reasons) if retrieval is not None else [],
+        "semantic_rewrite": {"version": "attendance_rewrite_v1", "outcome": request.rewrite_reason,
+                             "attempted": request.rewrite_attempted,
+                             **({"provider": "groq", "model": "qwen/qwen3.8-27b"} if request.rewrite_attempted else {})},
         "confidence": result.confidence if status_code == 200 else 0,
         "outcome": outcome,
         "status_code": status_code,

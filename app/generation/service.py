@@ -10,13 +10,13 @@ from app.generation.contracts import GenerationTask, ProviderRequest
 from app.generation.coordinator import GenerationCoordinator, ProviderAttempt
 from app.generation.rendering import render_presentation
 from app.generation.validation import ValidationReason, check_response
-from app.retrieval import limits
+from app.retrieval import limits, telemetry
 from app.retrieval.contracts import EvidenceEntry, EvidenceField, RetrievalRequest, RetrievalResult
 from app.retrieval.evidence import citation_key, valid_day
 from app.retrieval.packing import has_verified_projection, packed_citation
 
 
-def prepare_provider_request(request: RetrievalRequest, result: RetrievalResult) -> ProviderRequest | None:
+def prepare_provider_request(request: RetrievalRequest, result: RetrievalResult, *, alias_subjects: bool = False) -> ProviderRequest | None:
     coverage = result.document_coverage
     pack = result.evidence_pack
     if (
@@ -74,6 +74,8 @@ def prepare_provider_request(request: RetrievalRequest, result: RetrievalResult)
         return None
 
     projection = []
+    aliases: dict[tuple[str, str], str] = {}
+    citation_aliases = []
     for entry in documents:
         day = entry.attendance_date
         if (
@@ -92,9 +94,15 @@ def prepare_provider_request(request: RetrievalRequest, result: RetrievalResult)
             "status" in values and values["status"] not in allowed_statuses
         ):
             return None
+        subject = entry.employee_id
+        if alias_subjects:
+            subject = aliases.setdefault((entry.entity_id, entry.employee_id), f"S{len(aliases) + 1:03d}")
+            citation_aliases.append((entry.citation_id, subject))
+            if "employee_name" in values:
+                values["employee_name"] = subject
         projection.append({
             "citation_id": entry.citation_id,
-            "facts": {"employee_id": entry.employee_id, "attendance_date": day, **values},
+            "facts": {"employee_id": subject, "attendance_date": day, **values},
         })
 
     evidence_json = json.dumps(projection, ensure_ascii=True, allow_nan=False, separators=(",", ":"))
@@ -103,11 +111,11 @@ def prepare_provider_request(request: RetrievalRequest, result: RetrievalResult)
     task = GenerationTask(
         presentation="attendance_fields" if fields else "source_reference",
         fields=tuple(sorted(fields)),
-        employees=coverage.employees,
+        employees=tuple(alias for (_, employee_id), alias in aliases.items() if employee_id in coverage.employees) if alias_subjects else coverage.employees,
         statuses=coverage.statuses,
         dates=tuple(sorted({entry.attendance_date for entry in documents})),
     )
-    return ProviderRequest(task=task, evidence_json=evidence_json)
+    return ProviderRequest(task=task, evidence_json=evidence_json, subject_aliases=tuple(citation_aliases))
 
 
 Fallback = Literal[
@@ -146,7 +154,7 @@ def complete_answer(
         trace.fallback = "provider_disabled"
         return baseline
     deadline = coordinator.deadline()
-    issued = prepare_provider_request(request, baseline)
+    issued = prepare_provider_request(request, baseline, alias_subjects=coordinator.requires_subject_aliases)
     if issued is None or baseline.document_revision is None:
         trace.fallback = "generation_ineligible"
         return baseline
@@ -165,9 +173,10 @@ def complete_answer(
             trace.fallback = "evidence_changed"
             return False
 
-        response = coordinator.invoke(
-            issued, deadline=deadline, observe=trace.attempts.append, can_dispatch=still_authorized,
-        )
+        with telemetry.timed("generation"):
+            response = coordinator.invoke(
+                issued, deadline=deadline, observe=trace.attempts.append, can_dispatch=still_authorized,
+            )
         if response is None:
             if trace.attempts:
                 trace.validation_reason = "no_output"
@@ -200,6 +209,16 @@ def complete_answer(
         return fresh
     if verified is None:
         return fresh
+    rendered_fields = issued.task.fields
+    if "status" in rendered_fields and "employee_name" not in rendered_fields:
+        rendered_fields = (*rendered_fields, "employee_name")
+    if not sources_current(verified.entries, rendered_fields) or current_revision() != refresh_revision:
+        trace.fallback = "evidence_changed"
+        return RetrievalResult(
+            request=request, retrieval_mode=baseline.retrieval_mode,
+            outcome="unavailable", answer="Attendance evidence changed during the request. Please try again.",
+            confidence=0, reasons=("corpus_changed",),
+        )
     result = render_presentation(fresh, issued.task, verified)
     trace.rendered_by = "generated"
     return result

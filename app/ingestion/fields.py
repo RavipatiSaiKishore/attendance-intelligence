@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import math
 from datetime import date, datetime, time
 
 from app.domain.models import AttendanceRecord, RequestContext
@@ -38,7 +39,7 @@ def map_status(raw: str, source_file: str, location: str) -> str:
     status = STATUS_MAP.get(raw.strip().lower())
     if status is None:
         raise IngestError(
-            f"unsupported status {raw!r}",
+            "unsupported status",
             source_file=source_file,
             source_page_or_row=location,
         )
@@ -50,13 +51,16 @@ def parse_hours(value: object, source_file: str, location: str) -> float | None:
     if text is None:
         return None
     try:
-        return round(float(text), 2)
-    except ValueError as exc:
+        hours = float(text)
+    except (ValueError, OverflowError):
+        hours = float("nan")
+    if not math.isfinite(hours) or not 0 <= hours <= 24:
         raise IngestError(
-            f"hours must be a number, got {text!r}",
+            "hours must be a finite daily duration between 0 and 24",
             source_file=source_file,
             source_page_or_row=location,
-        ) from exc
+        )
+    return round(hours, 2)
 
 
 def parse_clock(value: object) -> str | None:
@@ -121,13 +125,13 @@ def build_record(
     clock_out = parse_clock(check_out)
     if clock_in is not None and not TIME_TEXT.fullmatch(clock_in):
         raise IngestError(
-            f"check-in must be HH:MM, got {clock_in!r}",
+            "check-in must be HH:MM",
             source_file=source_file,
             source_page_or_row=location,
         )
     if clock_out is not None and not TIME_TEXT.fullmatch(clock_out):
         raise IngestError(
-            f"check-out must be HH:MM, got {clock_out!r}",
+            "check-out must be HH:MM",
             source_file=source_file,
             source_page_or_row=location,
         )

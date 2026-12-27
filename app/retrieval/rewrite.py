@@ -5,6 +5,7 @@ from dataclasses import dataclass
 
 from app.retrieval.contracts import Reason
 from app.retrieval.limits import EXACT_SEARCH_LIMIT as EXACT_LIMIT
+from app.domain.concepts import REMOTE_WORK, unsupported_status_clause
 from app.orchestration.intent import ABOVE_PERCENT, BELOW_PERCENT, EXACT_PERCENT, MINIMUM_PERCENT, CLOCK_QUESTION, has_negated_attendance
 from app.orchestration.query import (
     FULL_DATE_RANGE, ISO_DATE, ISO_RANGE, MONTH_RANGE, SINGLE_DATE, extract_question_window,
@@ -49,6 +50,7 @@ _NON_NAME = {
     "attendance", "department", "departments", "record", "records", "all", "everyone",
     "this", "that", "work", "source", "evidence", "policy", "employees", "engineering",
     "finance", "facilities", "people ops", "sales", "who", "was", "present",
+    "employee", "staff", "worker", "workers", "wfh", "remote", "remotely", "telecommuting", "telecommuted",
 }
 
 
@@ -72,13 +74,25 @@ def prepare_question(
 ) -> SearchQuestion:
     if len(question.encode("utf-8", errors="surrogatepass")) > MAX_QUESTION_BYTES:
         raise RewriteFailure("question_too_long")
-    if has_negated_attendance(question):
+    if has_negated_attendance(question) or unsupported_status_clause(question, evidence=True):
         raise RewriteFailure("unsupported_constraint")
     normalized = " ".join(question.split())
     original = question.strip()
     window, question_dates, remainder = parse_dates(normalized, on_date, window)
+    if re.search(r"\b(?:except|excluding|without|not|never|unless)\b", remainder, re.I):
+        raise RewriteFailure("unsupported_constraint")
     ids = tuple(dict.fromkeys(_EMPLOYEE_ID.findall(normalized)))
     names = _explicit_names(remainder)
+    clock_subject = CLOCK_QUESTION.search(normalized)
+    if clock_subject and not ids and not names:
+        subject = clock_subject[1].strip()
+        if subject.casefold() in {"he", "she", "they", "him", "her", "them", "someone", "employee",
+                                  "the employee", "that employee", "this employee", "the person", "that person"}:
+            raise RewriteFailure("missing_employee")
+        if re.fullmatch(r"[^\W\d_]+", subject) and subject.casefold() not in _NON_NAME:
+            names = (subject,)
+    if clock_subject and window is None:
+        raise RewriteFailure("missing_question_date")
     if len(ids) + len(names) > MAX_EMPLOYEE_LOOKUPS:
         raise RewriteFailure("too_many_subjects")
     rewritten = _SOURCE_PREFIX.sub("", normalized)
@@ -135,6 +149,9 @@ def _explicit_names(question: str) -> tuple[str, ...]:
     clauses.extend(match[1] for match in _POSSESSIVE_SUBJECT.finditer(question))
     clauses.extend(match[1] for match in CLOCK_QUESTION.finditer(question))
     for clause in clauses:
+        remote = REMOTE_WORK.search(clause)
+        if remote and remote.start() > 0:
+            clause = clause[:remote.start()]
         clause = re.split(r"\s+(?:on|from|for|in|during|as|show|ignore)\b|\(", clause, maxsplit=1, flags=re.I)[0]
         clause = re.sub(r"\b(?:and|or)\s*$", "", clause, flags=re.I)
         parts = re.split(r"\s+(?:and|or|&)\s+|,", clause, flags=re.I)

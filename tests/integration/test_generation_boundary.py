@@ -220,7 +220,8 @@ def test_provider_sees_only_approved_purpose_and_facts(loaded_api):
     assert json.loads(request.evidence_json) == [
         {"citation_id": "1", "facts": {"employee_id": "E002", "attendance_date": "2026-03-12"}}
     ]
-    assert set(vars(request)) == {"task", "evidence_json", "prompt_version"}
+    assert set(vars(request)) == {"task", "evidence_json", "prompt_version", "subject_aliases"}
+    assert request.subject_aliases == ()
     for excluded in (KEY, SOURCE_QUESTION, "tenant_a", "ENT-ENG", "Arun Mehta", "row 9", ".csv", "kavya"):
         assert excluded not in repr(request)
 
@@ -530,3 +531,44 @@ def test_grounded_source_render_keeps_limited_confidence_explanation(loaded_api)
     assert response.json()["confidence"] == 0.65
     assert "Confidence is limited" in response.json()["answer"]
     assert len(spy.requests) == 1
+
+
+def test_hosted_claim_aliases_rebind_locally_and_reject_wrong_subject(monkeypatch):
+    import httpx
+    from app.generation import groq_gate
+
+    for key, value in {'GENERATION_PROVIDER': 'groq', 'GENERATION_MODEL': 'qwen/qwen3.8-27b',
+                       'GENERATION_PROMPT_VERSION': 'attendance-v2', 'GROQ_API_KEY': 'test-key'}.items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.setattr(groq_gate, '_retry_at', 0.0)
+    calls = []
+    wrong = False
+    def handler(outbound):
+        payload = json.loads(outbound.content)
+        projection = json.loads(payload['messages'][1]['content'])
+        calls.append(projection)
+        for private in ('E002', 'Arun Mehta', 'tenant_a', 'ENT-ENG', '.csv', 'row 9'):
+            assert private not in json.dumps(projection)
+        [row] = projection['evidence']
+        assert row['facts']['employee_id'] == 'S001'
+        facts = dict(row['facts'])
+        if wrong:
+            facts['employee_id'] = 'S999'
+        return httpx.Response(200, json={'model': 'qwen/qwen3.8-27b', 'choices': [{
+            'finish_reason': 'stop', 'message': {'role': 'assistant', 'content': json.dumps({
+                'outcome': 'answered', 'claims': [{'citation_ids': [row['citation_id']], 'facts': facts}]})}}]})
+    client_class = httpx.Client
+    monkeypatch.setattr(httpx, 'Client', lambda **kwargs: client_class(transport=httpx.MockTransport(handler), **kwargs))
+    api = _loaded_client(None)
+    question = 'Show check-in evidence for Arun Mehta on 12 March 2026'
+    first = ask(api, question).json()
+    assert '09:08' in first['answer'] and 'E002' in first['answer']
+    assert first['citations'][0]['employee_id'] == 'E002'
+    wrong = True
+    second = ask(api, question).json()
+    assert 'S999' not in second['answer'] and '09:08' in second['answer']
+    with Session(api.app.state.store.engine) as session:
+        rows = session.query(QueryAuditEventRow).filter_by(event_type='terminal').all()
+        assert [row.payload['rendering'] for row in rows] == ['generated', 'deterministic']
+        assert rows[1].payload['validation_reason'] == 'unsupported_claim'
+    assert len(calls) == 2

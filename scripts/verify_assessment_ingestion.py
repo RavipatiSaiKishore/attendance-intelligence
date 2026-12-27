@@ -24,9 +24,41 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 @contextmanager
+def running_application(app, *, port: int = 0):
+    """Serve an already-configured app over loopback for acceptance checks."""
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", port))
+        listener.listen()
+        port = listener.getsockname()[1]
+        server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning"))
+        worker = Thread(target=server.run, kwargs={"sockets": [listener]}, daemon=True)
+        worker.start()
+        try:
+            with httpx.Client(base_url=f"http://127.0.0.1:{port}", timeout=120, trust_env=False) as client:
+                deadline = monotonic() + 30
+                while monotonic() < deadline and worker.is_alive():
+                    if server.started:
+                        health = client.get("/health", timeout=2)
+                        health.raise_for_status()
+                        yield client, health.json()
+                        return
+                    sleep(0.1)
+                raise RuntimeError("Disposable Uvicorn API failed to start.")
+        finally:
+            server.should_exit = True
+            worker.join(timeout=10)
+            if worker.is_alive():
+                raise RuntimeError("Disposable Uvicorn API failed to stop.")
+
+
+@contextmanager
 def running_api(directory: Path, database_url: str, keys: dict[str, str], *, signing_key=None, registry=None):
     settings = {
-        "ATTENDANCE_DATABASE_URL": database_url, "REDIS_URL": "", "QDRANT_URL": "",
+        "ATTENDANCE_DATABASE_URL": database_url, "REDIS_URL": "", "QDRANT_URL": "", "QDRANT_PATH": "",
+        "RETRIEVAL_EMBEDDING_PROVIDER": "token_hash", "RETRIEVAL_EMBEDDING_MODEL": "",
+        "RETRIEVAL_EMBEDDING_DIMENSION": "32", "OPENROUTER_API_KEY": "", "GROQ_API_KEY": "",
+        "GENERATION_MODEL": "", "GENERATION_PROMPT_VERSION": "attendance-v1",
+        "GENERATION_TIMEOUT_SECONDS": "5", "GENERATION_DEADLINE_SECONDS": "8",
         "TENANT_A_API_KEY": keys["tenant_a"], "TENANT_B_API_KEY": keys["tenant_b"],
         "TENANT_A_FEEDBACK_REVIEWER_ID": "assessment-reviewer",
         "FEEDBACK_ATTESTATION_ACTIVE_KEY": "rehearsal",
@@ -51,29 +83,8 @@ def running_api(directory: Path, database_url: str, keys: dict[str, str], *, sig
             app = default_app
 
         try:
-            with socket.socket() as listener:
-                listener.bind(("127.0.0.1", 0))
-                listener.listen()
-                port = listener.getsockname()[1]
-                server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning"))
-                worker = Thread(target=server.run, kwargs={"sockets": [listener]}, daemon=True)
-                worker.start()
-                try:
-                    with httpx.Client(base_url=f"http://127.0.0.1:{port}", timeout=120, trust_env=False) as client:
-                        deadline = monotonic() + 30
-                        while monotonic() < deadline and worker.is_alive():
-                            if server.started:
-                                health = client.get("/health", timeout=2)
-                                health.raise_for_status()
-                                yield client, health.json()
-                                return
-                            sleep(0.1)
-                        raise RuntimeError("Disposable Uvicorn API failed to start.")
-                finally:
-                    server.should_exit = True
-                    worker.join(timeout=10)
-                    if worker.is_alive():
-                        raise RuntimeError("Disposable Uvicorn API failed to stop.")
+            with running_application(app) as connection:
+                yield connection
         finally:
             app.state.store.engine.dispose()
             app.state.vector_index.client.close()

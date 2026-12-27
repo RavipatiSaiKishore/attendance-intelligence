@@ -127,3 +127,75 @@ def test_versioned_prompt_keeps_role_delimiters_and_tool_syntax_in_json(monkeypa
 
     monkeypatch.setattr(provider._opener, "open", captured)
     assert provider.generate(request) == ProviderResponse("untrusted")
+
+
+def test_groq_hosted_projection_and_shared_quota_gate(monkeypatch):
+    import httpx
+    from app.generation import groq_gate
+    from app.generation.contracts import ProviderSkipped
+    from app.generation.providers import GroqProvider
+    from dataclasses import replace
+
+    monkeypatch.setattr(groq_gate, '_retry_at', 0.0)
+    request = replace(REQUEST, task=replace(REQUEST.task, employees=('S001',)),
+                      evidence_json=REQUEST.evidence_json.replace('E002', 'S001'),
+                      subject_aliases=(('1', 'S001'),), prompt_version='attendance-v2')
+    calls = []
+    status = 200
+    def handler(outbound):
+        calls.append(outbound)
+        body = json.loads(outbound.content)
+        assert str(outbound.url) == 'https://api.groq.com/openai/v1/chat/completions'
+        assert body['response_format']['json_schema']['strict'] is True
+        assert body['reasoning_effort'] == 'none'
+        assert 'E002' not in str(body)
+        return httpx.Response(status, headers={'Retry-After': '30'}, json={
+            'model': 'qwen/qwen3.8-27b', 'choices': [{'finish_reason': 'stop', 'message': {
+                'role': 'assistant', 'content': '{"outcome":"answered","claims":[{"citation_ids":["1"]}]}'}}
+            ]})
+    client_class = httpx.Client
+    monkeypatch.setattr(httpx, 'Client', lambda **kwargs: client_class(transport=httpx.MockTransport(handler), **kwargs))
+    provider = GroqProvider('synthetic-key', 'qwen/qwen3.8-27b', timeout=5)
+    with pytest.raises(ProviderSkipped, match='rejected'):
+        provider.generate(REQUEST)
+    assert not calls
+    assert json.loads(provider.generate(request).text)['outcome'] == 'answered'
+    status = 429
+    with pytest.raises(ProviderRateLimited):
+        provider.generate(request)
+    with pytest.raises(ProviderSkipped, match='cooldown'):
+        provider.generate(request)
+    assert len(calls) == 2
+
+
+@pytest.mark.parametrize(('status', 'payload', 'expected'), [
+    (401, b'private error body', ProviderUnavailable),
+    (400, b'private error body', ProviderUnavailable),
+    (503, b'private error body', TransientProviderFailure),
+    (200, b'{"choices":[]}', ProviderUnavailable),
+    (200, b'{"choices":[{"finish_reason":"length","message":{"role":"assistant","content":"partial"}}]}', ProviderUnavailable),
+    (200, b'{"choices":[{"finish_reason":"stop","message":{"role":"assistant","refusal":"private refusal","content":"x"}}]}', ProviderUnavailable),
+    (200, b'x' * 33000, ProviderUnavailable),
+])
+def test_groq_transport_failures_are_bounded_and_sanitized(monkeypatch, status, payload, expected):
+    import httpx
+    from dataclasses import replace
+    from app.generation import groq_gate
+    from app.generation.providers import GroqProvider
+
+    monkeypatch.setattr(groq_gate, '_retry_at', 0.0)
+    request = replace(REQUEST, task=replace(REQUEST.task, employees=('S001',)),
+                      evidence_json=REQUEST.evidence_json.replace('E002', 'S001'),
+                      subject_aliases=(('1', 'S001'),))
+    client_class = httpx.Client
+    transport = httpx.MockTransport(lambda _: httpx.Response(status, content=payload))
+    monkeypatch.setattr(httpx, 'Client', lambda **kwargs: client_class(transport=transport, **kwargs))
+    provider = GroqProvider('synthetic-key', 'qwen/qwen3.8-27b', timeout=5)
+    with pytest.raises(expected) as error:
+        provider.generate(request)
+    assert 'private' not in str(error.value)
+    assert 'synthetic-key' not in str(error.value)
+    if status == 200:
+        assert error.value.code == ("response_too_large" if len(payload) > 32768 else "invalid_envelope")
+    else:
+        assert error.value.code == {401: "http_401", 400: "http_400", 503: "http_5xx"}[status]
