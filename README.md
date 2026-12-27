@@ -333,9 +333,10 @@ The Phase 6 user-approved Docker cutover uses a separate Compose project,
 `attendance-semantic-demo`, with private `.env.docker-semantic` settings,
 PostgreSQL database `attendance_semantic` and Qdrant 1.20.0. The prior
 `attendance-demo` project and volumes are retained. The local SQLite and
-embedded Qdrant demo stay separate. Both the semantic and 32-dimensional
-rollback collections are copied by exact point ID, stored vector and payload;
-no duplicate hosted document embedding work is necessary.
+embedded Qdrant demo stay separate. The migration originally copied both
+collections by exact point ID, stored vector and payload. The running Docker
+deployment now keeps only the 4,096-dimensional Qwen collection. Its 241
+point IDs match the accepted PostgreSQL chunks.
 
 For an already migrated deployment, restart the verified Docker images:
 
@@ -362,8 +363,9 @@ Qdrant service image is configurable via `QDRANT_IMAGE`; the private new project
 selects `qdrant/qdrant:v1.20.0`. Keep project-specific keys in private env files.
 To return to the previous deployment, stop `attendance-semantic-demo` using its
 private env file and start `attendance-demo` using `.env.docker-demo`. No volume
-removal is required. The new deployment can also independently disable Groq
-or switch to the copied 32-dimensional token-hash collection.
+removal is required. The new deployment can independently disable Groq.
+Switching to token-hash retrieval requires rebuilding its 32-dimensional
+collection before serving queries.
 
 See the [Phase 6 acceptance report](docs/architecture/live-semantic-rag-phase-6.md)
 for the measured local retrieval evaluation, test results and Docker migration
